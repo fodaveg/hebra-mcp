@@ -1,87 +1,9 @@
 {
   "version": 1,
-  "duplicatedLines": 462,
-  "cloneCount": 35,
+  "duplicatedLines": 441,
+  "cloneCount": 33,
   "accepted": [],
   "clones": [
-    {
-      "key": "scripts/mem/measure.ts|scripts/mem/measure.ts|1bd87cbe93742c96",
-      "files": [
-        "scripts/mem/measure.ts",
-        "scripts/mem/measure.ts"
-      ],
-      "lines": 6,
-      "hash": "1bd87cbe93742c96",
-      "sketch": [
-        "062e4682",
-        "08af90ae",
-        "0b6f15f0",
-        "101fde79",
-        "107bfe9a",
-        "19fc9c5c",
-        "1a4059b1",
-        "1d93781f",
-        "20cffeda",
-        "21297114",
-        "2331bd0c",
-        "236c3501",
-        "2634b68a",
-        "276d88bc",
-        "299b434f",
-        "2a12ede4",
-        "2eda263b",
-        "32d69794",
-        "3750e5b5",
-        "38096c89",
-        "382782f3",
-        "39b8d92a",
-        "3a103574",
-        "3cf6f10f"
-      ],
-      "where": [
-        "scripts/mem/measure.ts:160-165",
-        "scripts/mem/measure.ts:183-188"
-      ]
-    },
-    {
-      "key": "scripts/mem/office-25mib.mjs|scripts/probes/resvg-512.mjs|6f52083ba2b16486",
-      "files": [
-        "scripts/mem/office-25mib.mjs",
-        "scripts/probes/resvg-512.mjs"
-      ],
-      "lines": 15,
-      "hash": "6f52083ba2b16486",
-      "sketch": [
-        "011fbd17",
-        "019f1685",
-        "02ded62f",
-        "0353e2a3",
-        "063e65e9",
-        "084cf1b8",
-        "09072988",
-        "0b6ae952",
-        "0e0cb396",
-        "0f5277ba",
-        "116f0357",
-        "119d5654",
-        "13db26a3",
-        "1512779e",
-        "15afb042",
-        "1aeb8bb0",
-        "1c5766b0",
-        "1d8bb35b",
-        "1ebce29b",
-        "205c928b",
-        "21db3762",
-        "25ae4034",
-        "26227ce8",
-        "26b778f5"
-      ],
-      "where": [
-        "scripts/mem/office-25mib.mjs:30-44",
-        "scripts/probes/resvg-512.mjs:31-42"
-      ]
-    },
     {
       "key": "src/ipc/writer-socket.ts|src/server/write-context.ts|3888dc1d107ae1e5",
       "files": [

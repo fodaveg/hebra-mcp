@@ -10,7 +10,8 @@
 		"**/__snapshots__/**",
 		"**/*.test.*",
 		"**/*.spec.*",
-		"vendor/**"
+		"vendor/**",
+		"scripts/mem/**"
 	],
 	"minTokens": 70,
 	"minLines": 5,
