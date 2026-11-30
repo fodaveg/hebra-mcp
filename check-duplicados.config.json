@@ -1,0 +1,18 @@
+{
+	"paths": ["src", "scripts"],
+	"formats": ["typescript", "javascript"],
+	"ignore": [
+		"**/node_modules/**",
+		"**/dist/**",
+		"**/generated/**",
+		"**/*.generated.*",
+		"**/fixtures/**",
+		"**/__snapshots__/**",
+		"**/*.test.*",
+		"**/*.spec.*",
+		"vendor/**"
+	],
+	"minTokens": 70,
+	"minLines": 5,
+	"baseline": "scripts/check-duplicados-baseline.json"
+}

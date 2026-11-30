@@ -1,0 +1,1373 @@
+{
+  "version": 1,
+  "duplicatedLines": 462,
+  "cloneCount": 35,
+  "accepted": [],
+  "clones": [
+    {
+      "key": "scripts/mem/measure.ts|scripts/mem/measure.ts|1bd87cbe93742c96",
+      "files": [
+        "scripts/mem/measure.ts",
+        "scripts/mem/measure.ts"
+      ],
+      "lines": 6,
+      "hash": "1bd87cbe93742c96",
+      "sketch": [
+        "062e4682",
+        "08af90ae",
+        "0b6f15f0",
+        "101fde79",
+        "107bfe9a",
+        "19fc9c5c",
+        "1a4059b1",
+        "1d93781f",
+        "20cffeda",
+        "21297114",
+        "2331bd0c",
+        "236c3501",
+        "2634b68a",
+        "276d88bc",
+        "299b434f",
+        "2a12ede4",
+        "2eda263b",
+        "32d69794",
+        "3750e5b5",
+        "38096c89",
+        "382782f3",
+        "39b8d92a",
+        "3a103574",
+        "3cf6f10f"
+      ],
+      "where": [
+        "scripts/mem/measure.ts:160-165",
+        "scripts/mem/measure.ts:183-188"
+      ]
+    },
+    {
+      "key": "scripts/mem/office-25mib.mjs|scripts/probes/resvg-512.mjs|6f52083ba2b16486",
+      "files": [
+        "scripts/mem/office-25mib.mjs",
+        "scripts/probes/resvg-512.mjs"
+      ],
+      "lines": 15,
+      "hash": "6f52083ba2b16486",
+      "sketch": [
+        "011fbd17",
+        "019f1685",
+        "02ded62f",
+        "0353e2a3",
+        "063e65e9",
+        "084cf1b8",
+        "09072988",
+        "0b6ae952",
+        "0e0cb396",
+        "0f5277ba",
+        "116f0357",
+        "119d5654",
+        "13db26a3",
+        "1512779e",
+        "15afb042",
+        "1aeb8bb0",
+        "1c5766b0",
+        "1d8bb35b",
+        "1ebce29b",
+        "205c928b",
+        "21db3762",
+        "25ae4034",
+        "26227ce8",
+        "26b778f5"
+      ],
+      "where": [
+        "scripts/mem/office-25mib.mjs:30-44",
+        "scripts/probes/resvg-512.mjs:31-42"
+      ]
+    },
+    {
+      "key": "src/ipc/writer-socket.ts|src/server/write-context.ts|3888dc1d107ae1e5",
+      "files": [
+        "src/ipc/writer-socket.ts",
+        "src/server/write-context.ts"
+      ],
+      "lines": 32,
+      "hash": "3888dc1d107ae1e5",
+      "sketch": [
+        "00206f79",
+        "00d8c2ba",
+        "011784fb",
+        "02936204",
+        "036fd404",
+        "04d9ff02",
+        "0549df7e",
+        "05d5fccf",
+        "0626aaba",
+        "06579ad9",
+        "08c8b445",
+        "0929699a",
+        "0b69a6f1",
+        "0bcdf5b3",
+        "0be6ddbc",
+        "0bfb0ef4",
+        "0bfd49dc",
+        "0c8455ed",
+        "0dba953c",
+        "0e6f141c",
+        "11d3d69f",
+        "12481cd6",
+        "133f230b",
+        "1572fbd5"
+      ],
+      "where": [
+        "src/ipc/writer-socket.ts:349-380",
+        "src/server/write-context.ts:238-284"
+      ]
+    },
+    {
+      "key": "src/oauth/provider.ts|src/oauth/provider.ts|9cc5f5272ce613dc",
+      "files": [
+        "src/oauth/provider.ts",
+        "src/oauth/provider.ts"
+      ],
+      "lines": 7,
+      "hash": "9cc5f5272ce613dc",
+      "sketch": [
+        "04d449fa",
+        "06a81515",
+        "0a781b61",
+        "0f6dec1c",
+        "126fd8cb",
+        "12c0f6ad",
+        "1370209a",
+        "17754c17",
+        "1910c105",
+        "193aa27e",
+        "1aae5b81",
+        "1b0b2e7d",
+        "23683693",
+        "286dd210",
+        "2cacef00",
+        "2eda263b",
+        "327dd2f3",
+        "346164e4",
+        "370b003f",
+        "3a103574",
+        "3b1b92ab",
+        "3bb608a8",
+        "3c0031c8",
+        "3cfdc2b8"
+      ],
+      "where": [
+        "src/oauth/provider.ts:451-457",
+        "src/oauth/provider.ts:578-584"
+      ]
+    },
+    {
+      "key": "src/oauth/provider.ts|src/oauth/provider.ts|c8d9c8ee12c4ff83",
+      "files": [
+        "src/oauth/provider.ts",
+        "src/oauth/provider.ts"
+      ],
+      "lines": 8,
+      "hash": "c8d9c8ee12c4ff83",
+      "sketch": [
+        "018c213f",
+        "039a65c1",
+        "03e83370",
+        "04d449fa",
+        "0555e2a4",
+        "05d86620",
+        "070ff020",
+        "0745fb0c",
+        "082bd992",
+        "0988ba40",
+        "0bcd11b7",
+        "0cc3bf6c",
+        "0d78f581",
+        "0f6dec1c",
+        "12e70365",
+        "138875f5",
+        "142f8789",
+        "15afb042",
+        "16a52ce3",
+        "17dd2cc5",
+        "1c14bff2",
+        "1d81b624",
+        "1e1810e7",
+        "1e4ee4a1"
+      ],
+      "where": [
+        "src/oauth/provider.ts:665-672",
+        "src/oauth/provider.ts:799-806"
+      ]
+    },
+    {
+      "key": "src/pair/remote/service.ts|src/pair/remote/service.ts|1fd78a7d30d2a798",
+      "files": [
+        "src/pair/remote/service.ts",
+        "src/pair/remote/service.ts"
+      ],
+      "lines": 7,
+      "hash": "1fd78a7d30d2a798",
+      "sketch": [
+        "0609e918",
+        "06398a22",
+        "070ff020",
+        "0f60fcc9",
+        "0f6dec1c",
+        "17f95d86",
+        "211c1497",
+        "21bbd4cd",
+        "2263f4ee",
+        "273f3952",
+        "27bdacfe",
+        "2c7c55e3",
+        "2dcde170",
+        "3394c8fa",
+        "339e7f19",
+        "3656d480",
+        "36c3aab6",
+        "41ab89f1",
+        "42974a1d",
+        "46c915b4",
+        "4bc0b103",
+        "4de1e2c3",
+        "51f494ba",
+        "54babab0"
+      ],
+      "where": [
+        "src/pair/remote/service.ts:295-301",
+        "src/pair/remote/service.ts:313-319"
+      ]
+    },
+    {
+      "key": "src/pair/remote/service.ts|src/pair/remote/service.ts|84d47de748e3a00f",
+      "files": [
+        "src/pair/remote/service.ts",
+        "src/pair/remote/service.ts"
+      ],
+      "lines": 9,
+      "hash": "84d47de748e3a00f",
+      "sketch": [
+        "05e2a009",
+        "0609e918",
+        "06398a22",
+        "070ff020",
+        "0a1dee72",
+        "0d2e720d",
+        "0f6dec1c",
+        "17f95d86",
+        "186155e9",
+        "1d131179",
+        "211c1497",
+        "21bbd4cd",
+        "2262970d",
+        "2263f4ee",
+        "273f3952",
+        "27bdacfe",
+        "2c7c55e3",
+        "2dcde170",
+        "3319b784",
+        "3394c8fa",
+        "339e7f19",
+        "3656d480",
+        "36c3aab6",
+        "41ab89f1"
+      ],
+      "where": [
+        "src/pair/remote/service.ts:264-272",
+        "src/pair/remote/service.ts:292-300"
+      ]
+    },
+    {
+      "key": "src/pair/remote/service.ts|src/pair/remote/service.ts|84d47de748e3a00f#2",
+      "files": [
+        "src/pair/remote/service.ts",
+        "src/pair/remote/service.ts"
+      ],
+      "lines": 9,
+      "hash": "84d47de748e3a00f",
+      "sketch": [
+        "05e2a009",
+        "0609e918",
+        "06398a22",
+        "070ff020",
+        "0a1dee72",
+        "0d2e720d",
+        "0f6dec1c",
+        "17f95d86",
+        "186155e9",
+        "1d131179",
+        "211c1497",
+        "21bbd4cd",
+        "2262970d",
+        "2263f4ee",
+        "273f3952",
+        "27bdacfe",
+        "2c7c55e3",
+        "2dcde170",
+        "3319b784",
+        "3394c8fa",
+        "339e7f19",
+        "3656d480",
+        "36c3aab6",
+        "41ab89f1"
+      ],
+      "where": [
+        "src/pair/remote/service.ts:264-272",
+        "src/pair/remote/service.ts:310-318"
+      ]
+    },
+    {
+      "key": "src/server/forward.ts|src/server/tools/append-to-note.ts|5c60df02d1ebda49",
+      "files": [
+        "src/server/forward.ts",
+        "src/server/tools/append-to-note.ts"
+      ],
+      "lines": 13,
+      "hash": "5c60df02d1ebda49",
+      "sketch": [
+        "01b1d7e2",
+        "06ac05cd",
+        "08ad2a6d",
+        "08d014bc",
+        "0d93b5b9",
+        "0e8bfd81",
+        "0e8ce007",
+        "0fbc736d",
+        "10e472a0",
+        "19269310",
+        "1c8ca4f3",
+        "219eca38",
+        "22926605",
+        "258bd8b9",
+        "26fb71c4",
+        "2cfac6f6",
+        "2f4e0c34",
+        "313b0497",
+        "3295caed",
+        "3300a2e5",
+        "349dc145",
+        "3645a169",
+        "36ae8e5d",
+        "36ee9bc9"
+      ],
+      "where": [
+        "src/server/forward.ts:1069-1081",
+        "src/server/tools/append-to-note.ts:83-91"
+      ]
+    },
+    {
+      "key": "src/server/tools/attachments.ts|src/server/tools/read-file.ts|97ddd3a95fb51b60",
+      "files": [
+        "src/server/tools/attachments.ts",
+        "src/server/tools/read-file.ts"
+      ],
+      "lines": 18,
+      "hash": "97ddd3a95fb51b60",
+      "sketch": [
+        "00020977",
+        "0d1762fb",
+        "1099dc50",
+        "1593601a",
+        "19269310",
+        "1c5766b0",
+        "1dac6f8d",
+        "24902322",
+        "26b6fdd6",
+        "27fe46f0",
+        "29a4a100",
+        "2a62bd58",
+        "2d0c4926",
+        "31f7cca5",
+        "3295caed",
+        "3399b08c",
+        "3e46a13c",
+        "441813b6",
+        "45ebfe3c",
+        "488ae181",
+        "49b8319e",
+        "4ac334a4",
+        "4c729bac",
+        "4f42153a"
+      ],
+      "where": [
+        "src/server/tools/attachments.ts:340-357",
+        "src/server/tools/read-file.ts:156-173"
+      ]
+    },
+    {
+      "key": "src/server/tools/create-sheet.ts|src/server/tools/import-office.ts|7293b2e4d3592f82",
+      "files": [
+        "src/server/tools/create-sheet.ts",
+        "src/server/tools/import-office.ts"
+      ],
+      "lines": 14,
+      "hash": "7293b2e4d3592f82",
+      "sketch": [
+        "0044186b",
+        "070ff020",
+        "0714842e",
+        "0ac3b1b8",
+        "0ade8c33",
+        "0bf956d7",
+        "0bfc896d",
+        "0dd34b64",
+        "0eeaa6e0",
+        "0f23278c",
+        "0f520e9a",
+        "0fd7226a",
+        "12bcfc70",
+        "1522cc2f",
+        "15afb042",
+        "16b6ef0b",
+        "17c4d9bf",
+        "1a25504c",
+        "1b5e4965",
+        "1bf5e6fb",
+        "1c5766b0",
+        "1c891fd3",
+        "1cbd43c5",
+        "1dbda7eb"
+      ],
+      "where": [
+        "src/server/tools/create-sheet.ts:358-371",
+        "src/server/tools/import-office.ts:101-114"
+      ]
+    },
+    {
+      "key": "src/server/tools/grep.ts|src/store/replace-batch.ts|442150be3364c09b",
+      "files": [
+        "src/server/tools/grep.ts",
+        "src/store/replace-batch.ts"
+      ],
+      "lines": 21,
+      "hash": "442150be3364c09b",
+      "sketch": [
+        "001dd2aa",
+        "00bd5e83",
+        "011fbd17",
+        "015da2d1",
+        "045376a7",
+        "056aecc1",
+        "070ff020",
+        "08945294",
+        "08ac0dca",
+        "0a137c4e",
+        "0c53c33d",
+        "0ca612a9",
+        "0d7c54d0",
+        "0db7a74d",
+        "0df71d0e",
+        "10afcc00",
+        "12e6feb3",
+        "15ec4e92",
+        "16a6146b",
+        "17efa27f",
+        "185d888d",
+        "194cc3a4",
+        "1c5766b0",
+        "211c1497"
+      ],
+      "where": [
+        "src/server/tools/grep.ts:229-249",
+        "src/store/replace-batch.ts:372-392"
+      ]
+    },
+    {
+      "key": "src/server/tools/import-office.ts|src/store/office-writes.ts|09af9fcd871accf0",
+      "files": [
+        "src/server/tools/import-office.ts",
+        "src/store/office-writes.ts"
+      ],
+      "lines": 9,
+      "hash": "09af9fcd871accf0",
+      "sketch": [
+        "063ff685",
+        "099c0cc1",
+        "10b3a4a9",
+        "12b204e2",
+        "14117193",
+        "199e683c",
+        "1a933190",
+        "1cda8955",
+        "22eed028",
+        "271c06b2",
+        "282f690f",
+        "2b3ef544",
+        "2bd41f48",
+        "2cab4fed",
+        "2dcdf95d",
+        "33a5cbd6",
+        "349f7cbc",
+        "34def140",
+        "36ff8f3c",
+        "3d707f4b",
+        "44d9132c",
+        "551c7319",
+        "60c6368c",
+        "6cf715cf"
+      ],
+      "where": [
+        "src/server/tools/import-office.ts:62-70",
+        "src/store/office-writes.ts:116-126"
+      ]
+    },
+    {
+      "key": "src/server/tools/jd-move.ts|src/server/tools/jd.ts|a3f72455df8131b8",
+      "files": [
+        "src/server/tools/jd-move.ts",
+        "src/server/tools/jd.ts"
+      ],
+      "lines": 8,
+      "hash": "a3f72455df8131b8",
+      "sketch": [
+        "005bdea4",
+        "020ef0b5",
+        "070ff020",
+        "082c175d",
+        "0d1ffb63",
+        "0ebf1e7d",
+        "1066ff3f",
+        "17a107dc",
+        "1c499c96",
+        "1f7c2ee6",
+        "2262970d",
+        "23135d26",
+        "28ba963c",
+        "29085477",
+        "2d0c4926",
+        "2d6ad327",
+        "2ea578d7",
+        "300a6b21",
+        "364f2e7b",
+        "39886169",
+        "3a76c883",
+        "3a91d5cd",
+        "3b090dea",
+        "403f6dd1"
+      ],
+      "where": [
+        "src/server/tools/jd-move.ts:56-63",
+        "src/server/tools/jd.ts:53-60"
+      ]
+    },
+    {
+      "key": "src/server/tools/jd-move.ts|src/server/tools/replace-in-notes.ts|9ac0750d4d32a72e",
+      "files": [
+        "src/server/tools/jd-move.ts",
+        "src/server/tools/replace-in-notes.ts"
+      ],
+      "lines": 7,
+      "hash": "9ac0750d4d32a72e",
+      "sketch": [
+        "005bdea4",
+        "020ef0b5",
+        "070ff020",
+        "082c175d",
+        "0ebf1e7d",
+        "1066ff3f",
+        "17a107dc",
+        "1c499c96",
+        "1f7c2ee6",
+        "2262970d",
+        "23135d26",
+        "2d0c4926",
+        "2d6ad327",
+        "2ea578d7",
+        "300a6b21",
+        "364f2e7b",
+        "39886169",
+        "3a76c883",
+        "3a91d5cd",
+        "403f6dd1",
+        "4484f2da",
+        "458556f2",
+        "494538ff",
+        "49b47a43"
+      ],
+      "where": [
+        "src/server/tools/jd-move.ts:56-62",
+        "src/server/tools/replace-in-notes.ts:87-93"
+      ]
+    },
+    {
+      "key": "src/server/tools/list-notes.ts|src/server/tools/list-notes.ts|d75af7a72218b2da",
+      "files": [
+        "src/server/tools/list-notes.ts",
+        "src/server/tools/list-notes.ts"
+      ],
+      "lines": 6,
+      "hash": "d75af7a72218b2da",
+      "sketch": [
+        "00b5e2ce",
+        "15064baf",
+        "193a001d",
+        "1cfffd35",
+        "1f7c2ee6",
+        "22d39d84",
+        "2775aebc",
+        "2b3ef544",
+        "3ae44472",
+        "42b948d3",
+        "45ec1482",
+        "4b85ae83",
+        "4b9f3164",
+        "4f43d518",
+        "64f89272",
+        "68a5a3d8",
+        "73daf467",
+        "77c3a9b8",
+        "7f10545a",
+        "81e20a1a",
+        "8ec688a2",
+        "91120e0d",
+        "92543d78",
+        "929da7c0"
+      ],
+      "where": [
+        "src/server/tools/list-notes.ts:81-86",
+        "src/server/tools/list-notes.ts:85-90"
+      ]
+    },
+    {
+      "key": "src/server/tools/list-trash.ts|src/server/tools/list-trash.ts|80f3df51a73090ab",
+      "files": [
+        "src/server/tools/list-trash.ts",
+        "src/server/tools/list-trash.ts"
+      ],
+      "lines": 8,
+      "hash": "80f3df51a73090ab",
+      "sketch": [
+        "00b5e2ce",
+        "0f475bb1",
+        "11a7d856",
+        "15064baf",
+        "193a001d",
+        "1d630d36",
+        "1f7c2ee6",
+        "22ccddb2",
+        "2b3ef544",
+        "2b5a66bf",
+        "2f160ff7",
+        "315982ae",
+        "31a6a053",
+        "35e69aee",
+        "38bf57fa",
+        "45ec1482",
+        "4b9f3164",
+        "4bfbe889",
+        "4cff595b",
+        "4fc975d4",
+        "5f11fa74",
+        "61112735",
+        "6731a81e",
+        "725d7169"
+      ],
+      "where": [
+        "src/server/tools/list-trash.ts:55-62",
+        "src/server/tools/list-trash.ts:61-69"
+      ]
+    },
+    {
+      "key": "src/server/tools/read-file.ts|src/server/tools/read-sheet.ts|a4ca3885edba437d",
+      "files": [
+        "src/server/tools/read-file.ts",
+        "src/server/tools/read-sheet.ts"
+      ],
+      "lines": 21,
+      "hash": "a4ca3885edba437d",
+      "sketch": [
+        "00b408c2",
+        "03ceef39",
+        "05ab8297",
+        "070ff020",
+        "07bf86db",
+        "0a313146",
+        "0d1762fb",
+        "0ebf1e7d",
+        "0f19aff0",
+        "0fdd2a23",
+        "15afb042",
+        "16ea2f31",
+        "17bf191b",
+        "193a001d",
+        "1a37bd4a",
+        "1ba10dfc",
+        "1c5766b0",
+        "1f7c2ee6",
+        "204c1bd6",
+        "20d945b5",
+        "21534cd4",
+        "21dbb85a",
+        "23209bc8",
+        "258de262"
+      ],
+      "where": [
+        "src/server/tools/read-file.ts:63-83",
+        "src/server/tools/read-sheet.ts:228-245"
+      ]
+    },
+    {
+      "key": "src/server/tools/search.ts|src/server/tools/search.ts|71465200fed0c138",
+      "files": [
+        "src/server/tools/search.ts",
+        "src/server/tools/search.ts"
+      ],
+      "lines": 6,
+      "hash": "71465200fed0c138",
+      "sketch": [
+        "00b5e2ce",
+        "15064baf",
+        "193a001d",
+        "1f7c2ee6",
+        "22d39d84",
+        "25654ff1",
+        "2b3ef544",
+        "3ae44472",
+        "3b887c27",
+        "45ec1482",
+        "4b9f3164",
+        "55d2dbf0",
+        "5e82a7f4",
+        "61bfaefd",
+        "64f89272",
+        "6ab31de6",
+        "78bb612b",
+        "7f10545a",
+        "81e20a1a",
+        "8de39d93",
+        "8ec688a2",
+        "92543d78",
+        "929da7c0",
+        "9d75e140"
+      ],
+      "where": [
+        "src/server/tools/search.ts:87-92",
+        "src/server/tools/search.ts:91-96"
+      ]
+    },
+    {
+      "key": "src/server/write-context.ts|src/server/write-context.ts|9c06dc5512884cdf",
+      "files": [
+        "src/server/write-context.ts",
+        "src/server/write-context.ts"
+      ],
+      "lines": 15,
+      "hash": "9c06dc5512884cdf",
+      "sketch": [
+        "010095d4",
+        "011e329e",
+        "05541b0b",
+        "070ff020",
+        "07847e99",
+        "0b971eb2",
+        "0cc55a10",
+        "0d1762fb",
+        "11adf36a",
+        "11eabc0c",
+        "128465b9",
+        "1561581f",
+        "15fbe41f",
+        "17d662cf",
+        "19269310",
+        "1a473581",
+        "1da72dde",
+        "25202d00",
+        "28f2090e",
+        "29a2a505",
+        "29a4a100",
+        "2b1f02fa",
+        "2c342cb4",
+        "2d0c4926"
+      ],
+      "where": [
+        "src/server/write-context.ts:639-653",
+        "src/server/write-context.ts:671-685"
+      ]
+    },
+    {
+      "key": "src/server/write-context.ts|src/server/write-context.ts|f22d867cf6bdf694",
+      "files": [
+        "src/server/write-context.ts",
+        "src/server/write-context.ts"
+      ],
+      "lines": 11,
+      "hash": "f22d867cf6bdf694",
+      "sketch": [
+        "010095d4",
+        "070ff020",
+        "07847e99",
+        "0cc55a10",
+        "11adf36a",
+        "11eabc0c",
+        "128465b9",
+        "1561581f",
+        "15fbe41f",
+        "19269310",
+        "1a473581",
+        "25202d00",
+        "28f2090e",
+        "29a2a505",
+        "29a4a100",
+        "2b1f02fa",
+        "2c342cb4",
+        "2d0c4926",
+        "2d136d74",
+        "30527e62",
+        "3294b04f",
+        "3526c1c5",
+        "374822ae",
+        "3a70dc97"
+      ],
+      "where": [
+        "src/server/write-context.ts:643-653",
+        "src/server/write-context.ts:704-714"
+      ]
+    },
+    {
+      "key": "src/store/document-jobs.ts|src/store/office-runner.ts|72b412669b448554",
+      "files": [
+        "src/store/document-jobs.ts",
+        "src/store/office-runner.ts"
+      ],
+      "lines": 23,
+      "hash": "72b412669b448554",
+      "sketch": [
+        "002a6781",
+        "01f86cce",
+        "04c51089",
+        "070ff020",
+        "07d917c1",
+        "0864b86d",
+        "089780e4",
+        "09b21045",
+        "0c5e17a3",
+        "0f1db698",
+        "0f66d0e3",
+        "0f6dec1c",
+        "1012f6ff",
+        "1171ccd3",
+        "1222fd56",
+        "12b463ec",
+        "132b422f",
+        "13db26a3",
+        "1451742a",
+        "17ff960e",
+        "19d9d992",
+        "1a336409",
+        "1ba47293",
+        "20f0aa96"
+      ],
+      "where": [
+        "src/store/document-jobs.ts:116-138",
+        "src/store/office-runner.ts:123-144"
+      ]
+    },
+    {
+      "key": "src/store/document-jobs.ts|src/store/office-runner.ts|ad40e32ae7d0fab6",
+      "files": [
+        "src/store/document-jobs.ts",
+        "src/store/office-runner.ts"
+      ],
+      "lines": 12,
+      "hash": "ad40e32ae7d0fab6",
+      "sketch": [
+        "02e5c185",
+        "06f17d40",
+        "07ac6fbd",
+        "089780e4",
+        "09b21045",
+        "0ca612a9",
+        "0d1248bf",
+        "0fb7a825",
+        "1012f6ff",
+        "11085a6b",
+        "132b422f",
+        "15afb042",
+        "1b9d3569",
+        "1ba10dfc",
+        "2093ee89",
+        "210c9ebd",
+        "21773e23",
+        "249ec393",
+        "24f9471d",
+        "2b75dd67",
+        "2c5c06f8",
+        "2eda263b",
+        "318e5dd1",
+        "34c028df"
+      ],
+      "where": [
+        "src/store/document-jobs.ts:193-204",
+        "src/store/office-runner.ts:194-205"
+      ]
+    },
+    {
+      "key": "src/store/document-ops.ts|src/store/document-undo.ts|1d1d0b8aca3429c8",
+      "files": [
+        "src/store/document-ops.ts",
+        "src/store/document-undo.ts"
+      ],
+      "lines": 9,
+      "hash": "1d1d0b8aca3429c8",
+      "sketch": [
+        "0151cccb",
+        "01dda0e9",
+        "03146b1f",
+        "0a72270c",
+        "19269310",
+        "1a9b7584",
+        "1d6caf39",
+        "1f7d6b61",
+        "21534cd4",
+        "21bbd4cd",
+        "24436349",
+        "26e6a9ed",
+        "29a4a100",
+        "2b944ca6",
+        "2d136d74",
+        "2e09974a",
+        "2f1c4f49",
+        "3314ad51",
+        "335df4b1",
+        "398a4e4c",
+        "3f878509",
+        "416eeef8",
+        "41926330",
+        "42ca4865"
+      ],
+      "where": [
+        "src/store/document-ops.ts:213-221",
+        "src/store/document-undo.ts:223-231"
+      ]
+    },
+    {
+      "key": "src/store/file-previous.ts|src/store/operations.ts|3f1708e27a770ac3",
+      "files": [
+        "src/store/file-previous.ts",
+        "src/store/operations.ts"
+      ],
+      "lines": 12,
+      "hash": "3f1708e27a770ac3",
+      "sketch": [
+        "0314e36f",
+        "055ae2e6",
+        "070ff020",
+        "1199212c",
+        "1ab3952d",
+        "260b06c6",
+        "2eda263b",
+        "36f7c9c7",
+        "392a0a0c",
+        "3a103574",
+        "3f4fbc4a",
+        "42174238",
+        "429afeab",
+        "49bf440a",
+        "4bc0b103",
+        "4bd98126",
+        "4cc77ce4",
+        "518535d8",
+        "51f494ba",
+        "53378cdc",
+        "57635617",
+        "58ab2f02",
+        "5afe521e",
+        "5e3ad664"
+      ],
+      "where": [
+        "src/store/file-previous.ts:100-111",
+        "src/store/operations.ts:83-96"
+      ]
+    },
+    {
+      "key": "src/store/file-verbs.ts|src/store/file-verbs.ts|c717e26b56bef620",
+      "files": [
+        "src/store/file-verbs.ts",
+        "src/store/file-verbs.ts"
+      ],
+      "lines": 9,
+      "hash": "c717e26b56bef620",
+      "sketch": [
+        "036e5156",
+        "04910f00",
+        "052e825e",
+        "070ff020",
+        "0a2a1c68",
+        "0a8ebbd3",
+        "0b7be928",
+        "11c58943",
+        "166b6ff3",
+        "19269310",
+        "192f19f5",
+        "1b38b8a1",
+        "1b60c66b",
+        "1c5766b0",
+        "1f42e21e",
+        "226ed01e",
+        "265780ab",
+        "26e6a9ed",
+        "28cf315d",
+        "29085477",
+        "29a4a100",
+        "2eda1978",
+        "339ed471",
+        "33f7ad97"
+      ],
+      "where": [
+        "src/store/file-verbs.ts:468-476",
+        "src/store/file-verbs.ts:528-535"
+      ]
+    },
+    {
+      "key": "src/store/jd-plans.ts|src/store/replace-plans.ts|1058760ceb5386e5",
+      "files": [
+        "src/store/jd-plans.ts",
+        "src/store/replace-plans.ts"
+      ],
+      "lines": 13,
+      "hash": "1058760ceb5386e5",
+      "sketch": [
+        "016a48d3",
+        "0314e36f",
+        "055ae2e6",
+        "070ff020",
+        "0b67f59f",
+        "1199212c",
+        "12240798",
+        "1ab3952d",
+        "2191183d",
+        "25a20003",
+        "260b06c6",
+        "26c3ce8c",
+        "2eda263b",
+        "3646c868",
+        "36f7c9c7",
+        "392a0a0c",
+        "3a103574",
+        "3b9ac8f7",
+        "3f4fbc4a",
+        "3f82256e",
+        "42174238",
+        "429afeab",
+        "49bf440a",
+        "4b70205e"
+      ],
+      "where": [
+        "src/store/jd-plans.ts:126-138",
+        "src/store/replace-plans.ts:403-415"
+      ]
+    },
+    {
+      "key": "src/store/note-state.ts|src/store/writes.ts|a5d3326bed0282ae",
+      "files": [
+        "src/store/note-state.ts",
+        "src/store/writes.ts"
+      ],
+      "lines": 17,
+      "hash": "a5d3326bed0282ae",
+      "sketch": [
+        "00aae8ed",
+        "01d8aeb8",
+        "0566a82b",
+        "070ff020",
+        "08afd279",
+        "0d1762fb",
+        "0e4d2c8c",
+        "10a4a28c",
+        "119a439f",
+        "14ddc2f6",
+        "171eca97",
+        "18854233",
+        "1ee879d2",
+        "1f3bb08d",
+        "208bf588",
+        "20a8726d",
+        "21242b69",
+        "25b088d8",
+        "2712d374",
+        "290dd84b",
+        "2abc9f58",
+        "2b895670",
+        "2d10df10",
+        "36623be7"
+      ],
+      "where": [
+        "src/store/note-state.ts:127-143",
+        "src/store/writes.ts:1467-1484"
+      ]
+    },
+    {
+      "key": "src/store/regex-worker.ts|src/store/replace-worker.ts|16f7e1fd9e007af0",
+      "files": [
+        "src/store/regex-worker.ts",
+        "src/store/replace-worker.ts"
+      ],
+      "lines": 15,
+      "hash": "16f7e1fd9e007af0",
+      "sketch": [
+        "01d600ad",
+        "041484a8",
+        "070ff020",
+        "0ca612a9",
+        "0e171eeb",
+        "15869f6f",
+        "196547c0",
+        "1bc14c64",
+        "1fc98917",
+        "1fe32b23",
+        "204c1bd6",
+        "255fdce8",
+        "25d2ecb7",
+        "27fe46f0",
+        "2819d326",
+        "28f8ec14",
+        "2bfbdfdd",
+        "2e8e50e4",
+        "3035a45a",
+        "341e3fa9",
+        "38e4c57c",
+        "392b5985",
+        "3dc7dd60",
+        "3f385f90"
+      ],
+      "where": [
+        "src/store/regex-worker.ts:200-214",
+        "src/store/replace-worker.ts:120-134"
+      ]
+    },
+    {
+      "key": "src/store/regex-worker.ts|src/store/replace-worker.ts|e46a73e7e188bac8",
+      "files": [
+        "src/store/regex-worker.ts",
+        "src/store/replace-worker.ts"
+      ],
+      "lines": 15,
+      "hash": "e46a73e7e188bac8",
+      "sketch": [
+        "001dd2aa",
+        "010cb781",
+        "0787c042",
+        "0ca612a9",
+        "109c2ffc",
+        "1229792d",
+        "1420ad4e",
+        "15869f6f",
+        "16a5f74f",
+        "16be5ebf",
+        "1dc12940",
+        "24f9471d",
+        "25f3373e",
+        "2b580b23",
+        "2cb42de9",
+        "2eda263b",
+        "2f51768c",
+        "35e90f5f",
+        "392b5985",
+        "3ac5481e",
+        "3c184c5d",
+        "3cfcced2",
+        "3d36f9c5",
+        "42434d0b"
+      ],
+      "where": [
+        "src/store/regex-worker.ts:184-198",
+        "src/store/replace-worker.ts:105-119"
+      ]
+    },
+    {
+      "key": "src/store/writes.ts|src/store/writes.ts|2f9ebaf04752ae3e",
+      "files": [
+        "src/store/writes.ts",
+        "src/store/writes.ts"
+      ],
+      "lines": 12,
+      "hash": "2f9ebaf04752ae3e",
+      "sketch": [
+        "05ffc9e4",
+        "060eb681",
+        "070ff020",
+        "08770c7a",
+        "0b679516",
+        "0c5690fe",
+        "119d5654",
+        "19269310",
+        "19e25668",
+        "1b0ef795",
+        "1f610076",
+        "217d744a",
+        "29a4a100",
+        "2a621ace",
+        "2c8d7424",
+        "2d0c4926",
+        "2dc97d9e",
+        "2eda1978",
+        "2ff2c99e",
+        "3120e8bc",
+        "31e1ed11",
+        "33c08bf4",
+        "34a2bd1f",
+        "3583bc78"
+      ],
+      "where": [
+        "src/store/writes.ts:1279-1290",
+        "src/store/writes.ts:1707-1718"
+      ]
+    },
+    {
+      "key": "src/store/writes.ts|src/store/writes.ts|41392e310b24e432",
+      "files": [
+        "src/store/writes.ts",
+        "src/store/writes.ts"
+      ],
+      "lines": 12,
+      "hash": "41392e310b24e432",
+      "sketch": [
+        "01d27fbf",
+        "0526bd8e",
+        "054d88a5",
+        "05ffc675",
+        "063e65e9",
+        "06d51ec3",
+        "070ff020",
+        "09a1772e",
+        "0b77d6a3",
+        "0be271d6",
+        "0de63b16",
+        "16aa7e0c",
+        "19269310",
+        "1b7e5089",
+        "204c1bd6",
+        "208bf588",
+        "2412026e",
+        "26e6a9ed",
+        "28cf315d",
+        "29a4a100",
+        "2d0c4926",
+        "2eda1978",
+        "310e2922",
+        "31e1ed11"
+      ],
+      "where": [
+        "src/store/writes.ts:1246-1257",
+        "src/store/writes.ts:1368-1379"
+      ]
+    },
+    {
+      "key": "src/store/writes.ts|src/store/writes.ts|4e53a93a5b71994a",
+      "files": [
+        "src/store/writes.ts",
+        "src/store/writes.ts"
+      ],
+      "lines": 7,
+      "hash": "4e53a93a5b71994a",
+      "sketch": [
+        "00b4c775",
+        "06375e69",
+        "06d585cd",
+        "08ad2a6d",
+        "12f7253d",
+        "15941be6",
+        "1799b46c",
+        "1c567fe6",
+        "2153e55e",
+        "22948cf6",
+        "258bd8b9",
+        "27ba4117",
+        "2d10df10",
+        "2eda1978",
+        "3240ec2a",
+        "33f7ad97",
+        "36ff8f3c",
+        "371df4aa",
+        "3a103574",
+        "3a1fe12d",
+        "3e2d4c86",
+        "4128a416",
+        "41bc86fc",
+        "43c5ea87"
+      ],
+      "where": [
+        "src/store/writes.ts:1401-1407",
+        "src/store/writes.ts:1719-1725"
+      ]
+    },
+    {
+      "key": "src/store/writes.ts|src/store/writes.ts|7f8ace14ae04b7b0",
+      "files": [
+        "src/store/writes.ts",
+        "src/store/writes.ts"
+      ],
+      "lines": 24,
+      "hash": "7f8ace14ae04b7b0",
+      "sketch": [
+        "04474843",
+        "0450176a",
+        "0628fea8",
+        "070ff020",
+        "082c175d",
+        "0b3cb266",
+        "0d1762fb",
+        "0d8b053f",
+        "0e01cec9",
+        "0ebf1e7d",
+        "11052640",
+        "11adf36a",
+        "12d3ee64",
+        "14ddc2f6",
+        "15afb042",
+        "16fbc991",
+        "18854233",
+        "19269310",
+        "19f53c02",
+        "1b38b8a1",
+        "20f2bea1",
+        "21c4f4f8",
+        "23011134",
+        "237094b3"
+      ],
+      "where": [
+        "src/store/writes.ts:1213-1236",
+        "src/store/writes.ts:1649-1672"
+      ]
+    },
+    {
+      "key": "src/store/writes.ts|src/store/writes.ts|b4b169fed0463559",
+      "files": [
+        "src/store/writes.ts",
+        "src/store/writes.ts"
+      ],
+      "lines": 32,
+      "hash": "b4b169fed0463559",
+      "sketch": [
+        "00b4c775",
+        "036e5156",
+        "04474843",
+        "0450176a",
+        "045cd30e",
+        "052e825e",
+        "0628fea8",
+        "070ff020",
+        "082c175d",
+        "08ad2a6d",
+        "0b3cb266",
+        "0b8e9922",
+        "0d1762fb",
+        "0d8b053f",
+        "0e01cec9",
+        "0ebf1e7d",
+        "11052640",
+        "11ade933",
+        "11adf36a",
+        "11e1bc78",
+        "12d3ee64",
+        "13001109",
+        "14ddc2f6",
+        "15afb042"
+      ],
+      "where": [
+        "src/store/writes.ts:1213-1244",
+        "src/store/writes.ts:1342-1368"
+      ]
+    }
+  ]
+}
