@@ -10,7 +10,7 @@
     "hebra-mcp": "dist/cli.mjs"
   },
   "dependencies": {
-    "@fodaveg/bugsink-reporter": "2.1.0",
+    "@fodaveg/bugsink-reporter": "3.0.0",
     "@ironcalc/wasm": "0.9.1",
     "@lezer/common": "1.5.5",
     "@lezer/highlight": "1.2.5",
