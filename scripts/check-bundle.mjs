@@ -124,11 +124,9 @@ const DOM_EXEMPT_PACKAGES = [
   'harfbuzzjs',
   'harfbuzzjs/*',
   // Errores a Bugsink (`src/log/error-reports.ts`, 27 nov 2026): `@sentry/core`
-  // (`utils/isBrowser.js`: `typeof window !== "undefined" && ...`) y `@opentelemetry/api`
-  // (`internal/global-utils.mjs`: `typeof window === "object" ? window : ...`) solo miran si hay
-  // DOM antes de usarlo. Llegan por un `import()` dinámico que el arranque no carga.
-  '@sentry/*',
-  '@opentelemetry/*'
+  // (`utils/isBrowser.js`: `typeof window !== "undefined" && ...`) solo mira si hay DOM antes de
+  // usarlo. Llega por un `import()` dinámico (`src/log/reporter-kit.ts`) que el arranque no carga.
+  '@sentry/*'
 ];
 /** Externos en el reempaquetado para que un import prohibido que no esté instalado
  *  aparezca en el metafile (y se informe) en vez de romper la resolución. */

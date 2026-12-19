@@ -1895,20 +1895,28 @@ configurada por debajo, y eso la rechaza (`test/tools/folder-trash.test.ts`).
   recuperarla), una vez cada uno por cambio.
 - **Qué nunca se registra**: títulos, cuerpos, consultas de búsqueda ni argumentos de herramientas. Tampoco el título de un apartado (D11) ni el texto de la prueba de lo guardado; como mucho, `heading: true` en `note.append`. Ni el patrón de `hebra_grep` (D13): su `tool.call` lleva solo `count`, el número de coincidencias devueltas. Ni el patrón ni el reemplazo de `hebra_replace_in_notes` (D14): `replace.batch` lleva el modo y números. Ni el nombre, el contenido ni el hash de un fichero suelto (D15): `file.replace` lleva el id (opaco), el resultado y el estado de sync.
 - Stdout es exclusivo del protocolo MCP.
-- **Errores a Bugsink** (27 nov 2026, tarea de Lumbre 48e8e6f6, `src/log/error-reports.ts`): `serve`
+- **Errores a Bugsink** (27 nov 2026, tarea de Lumbre 48e8e6f6, `src/log/error-reports.ts`; sobre
+  `@fodaveg/bugsink-reporter` desde la Fase 4a del informe común, 19 dic 2026): `serve`
   y `serve-http` mandan al proyecto `hebra` de Bugsink (DSN por defecto en el código, no es un
-  secreto) las excepciones no controladas (también una promesa rechazada sin manejar; el proceso
+  secreto: hebra-mcp corre en máquinas ajenas que no tienen de dónde leerlo) las excepciones no
+  controladas (también una promesa rechazada sin manejar; el proceso
   espera hasta 2 s a que salga el evento y termina con 1, como Node), los fallos internos de una
   herramienta (todo lo que no es un `ToolError`, que hacia fuera sigue siendo `invalid_input` o el
   error del SDK) y el `fatal` de `main`. Como `warning`, los errores que dejan al agente sin
   servicio: `space_quota_exceeded`, `space_key_unreadable`, agente revocado (`agent_revoked`, al
   pasar el runner a revocado o con `organizations_unavailable` `credential_revoked`),
   `rate_limited` y `relay_unavailable` (este, solo con 3 en 10 min). Cada aviso sale como mucho
-  una vez por código y herramienta cada 10 min. `@sentry/node` se carga con un `import()` dinámico
-  en el primer error, sin integraciones por defecto, y `beforeSend` rehace cada evento desde cero
-  con una lista blanca: nivel, código, tipo y pila de la excepción (función, fichero sin
-  directorios, línea) y las etiquetas `code`, `tool`, `version`, `mode` (`stdio` o `serve-http`) y
-  `kind`, con valores de forma cerrada. Nunca el mensaje de una excepción, contenido o títulos de
+  una vez por código y herramienta cada 10 min, y una misma excepción, igual (el presupuesto del
+  informe). El paquete (`./server`, `./budget` y `./scrub`, sobre `@sentry/core`) se carga con un
+  `import()` dinámico en el primer error, sin integraciones ni hub global. La `release` es
+  `hebra-mcp@<versión>+<sha>` (el SHA corto lo fija `scripts/build.mjs`; `local` sin empaquetar) y el
+  entorno `produccion`. La limpieza es la política de hebra-mcp (D2, `src/log/error-scrubber.ts`):
+  sin datos de usuario, ni rutas del disco ni el texto de una excepción (`omitText`); cada fallo sale
+  con su título `area: codigo` (`servicio`, `herramienta` o `proceso`), la huella `[area, codigo]`,
+  el tipo y la pila de la excepción (función, fichero sin directorios, línea) y las etiquetas del
+  contrato (`area`, `codigo`, `version`, `build`, `plataforma`, `proceso` —`stdio` o `serve-http`— y
+  `arranque`) y las propias `tool` y `kind`, con valores de forma cerrada. Nunca el mensaje de una
+  excepción, contenido o títulos de
   notas, rutas, nombres de espacio o carpeta, argumentos de herramienta, tokens, cabeceras, ids de
   cuenta, usuario, máquina, contextos, extras ni migas, tampoco en multiusuario. Se apaga con
   `HEBRA_MCP_ERRORES=0`; los demás comandos y los tests no mandan nada.

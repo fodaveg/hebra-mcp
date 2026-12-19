@@ -76,17 +76,30 @@ describe('publicar.sh: constantes que tienen que casar con compose.yml y el regi
 });
 
 describe('imagen: solo lo necesario y sin secretos', () => {
-  it('.dockerignore deja pasar solo package.json, package-lock.json y dist (nada de vendor/ ni .env)', () => {
+  it('.dockerignore deja pasar solo package.json, package-lock.json, .npmrc y dist (nada de vendor/ ni .env)', () => {
     const lines = read('.dockerignore')
       .split('\n')
       .map((l) => l.trim())
       .filter((l) => l && !l.startsWith('#'));
-    expect(lines).toEqual(['*', '!package.json', '!package-lock.json', '!dist']);
+    expect(lines).toEqual(['*', '!package.json', '!package-lock.json', '!.npmrc', '!dist']);
   });
 
   it('el Dockerfile solo copia lo que el .dockerignore deja pasar', () => {
     const copies = [...read('deploy/Dockerfile').matchAll(/^COPY (.+)$/gm)].map((m) => m[1]);
-    expect(copies).toEqual(['package.json package-lock.json ./', 'dist/ ./dist/']);
+    expect(copies).toEqual(['package.json package-lock.json .npmrc ./', 'dist/ ./dist/']);
+  });
+
+  it('el token del registro de Forgejo llega como secreto de BuildKit, nunca en el repo ni en una capa', () => {
+    const dockerfile = read('deploy/Dockerfile');
+    // El `npm ci` monta el secreto (y falla sin él); ningún ARG ni ENV lo lleva.
+    expect(dockerfile).toMatch(
+      /RUN --mount=type=secret,id=forgejo_npmrc,target=\/root\/\.npmrc,required=true \\\n\s+npm ci --omit=dev/
+    );
+    expect(dockerfile).not.toMatch(/^(ARG|ENV) .*(TOKEN|NPMRC)/im);
+    // El `.npmrc` del repo solo dice de dónde sale el scope: ninguna credencial.
+    const npmrc = read('.npmrc');
+    expect(npmrc).toContain('@fodaveg:registry=https://git.dualhand.com/api/packages/fodaveg/npm/');
+    expect(npmrc).not.toMatch(/_auth/i);
   });
 });
 

@@ -13,6 +13,7 @@
  * de resolución se quitó con él.
  */
 import { build } from 'esbuild';
+import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,7 +38,21 @@ const hebraDiagnosticsShim = {
   }
 };
 
+/**
+ * La parte `+<build>` de la `release` de Bugsink (`src/build-id.ts`): el SHA corto del commit que se
+ * empaqueta, o `HEBRA_MCP_BUILD` si el entorno lo fija; `local` si no hay git (un árbol exportado).
+ */
+function buildId() {
+  if (process.env.HEBRA_MCP_BUILD) return process.env.HEBRA_MCP_BUILD;
+  try {
+    return execFileSync('git', ['-C', root, 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
+  } catch {
+    return 'local';
+  }
+}
+
 const shared = {
+  define: { HEBRA_MCP_BUILD: JSON.stringify(buildId()) },
   bundle: true,
   plugins: [hebraDiagnosticsShim],
   platform: 'node',

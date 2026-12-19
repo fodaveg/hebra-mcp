@@ -8,7 +8,7 @@ export default defineConfig({
     // Ningún agente corre suites con varios workers a la vez en esta casa.
     maxWorkers: 1,
     // Ningún test manda errores a Bugsink: los de `error-reports` pasan su propio entorno y
-    // un transporte sin red.
+    // un envío sin red.
     env: { HEBRA_MCP_ERRORES: '0' }
   }
 });

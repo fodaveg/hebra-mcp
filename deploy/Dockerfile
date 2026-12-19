@@ -25,8 +25,15 @@ WORKDIR /app
 # `dependencies`, no hay un `--omit` selectivo por paquete) pero en modo
 # fichero (§12.3, C1) el código no lo carga: aquí no hay Secret Service ni
 # sentido en tenerlo activo.
-COPY package.json package-lock.json ./
-RUN npm ci --omit=dev
+# `@fodaveg/bugsink-reporter` viene del registro npm de Forgejo (scope `@fodaveg` en `.npmrc`).
+# Su token llega como SECRETO de BuildKit (`--secret id=forgejo_npmrc`): un fichero con SOLO la
+# línea `//git.dualhand.com/api/packages/fodaveg/npm/:_authToken=<token>` (lectura de paquetes),
+# montado como `/root/.npmrc` durante este RUN; ni ARG ni capa lo guardan. Esta etapa corre como
+# root, así que `/root/.npmrc` es el que lee npm. Sin el secreto el RUN falla (`required`): la
+# imagen no se construye sin poder instalar.
+COPY package.json package-lock.json .npmrc ./
+RUN --mount=type=secret,id=forgejo_npmrc,target=/root/.npmrc,required=true \
+    npm ci --omit=dev
 
 COPY dist/ ./dist/
 

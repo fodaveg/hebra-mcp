@@ -203,12 +203,15 @@ los secretos globales del conector viven aparte, en `control/secrets.json` (D22,
 (`errores.dualhand.com`, `SPEC.md` §6.4): las excepciones no controladas, los fallos internos de
 una herramienta y, como aviso, los errores de espacio y de relé que dejan al agente sin servicio
 (`space_quota_exceeded`, `space_key_unreadable`, agente revocado, `rate_limited` y
-`relay_unavailable` repetido). Cada evento lleva solo el código, el tipo y la pila del error
-(ficheros sin directorios) y las etiquetas `code`, `tool`, `version`, `mode` (`stdio` o
-`serve-http`) y `kind`. Nunca el contenido ni el título de una nota, rutas, nombres de espacio o
-de carpeta, argumentos de herramienta, tokens, cabeceras, ids de cuenta ni el nombre de la
-máquina, tampoco en el conector multiusuario. El SDK (`@sentry/node`) se carga solo con el
-primer error. Se apaga con `HEBRA_MCP_ERRORES=0`.
+`relay_unavailable` repetido). Cada evento lleva solo el título (`servicio: <código>`), el tipo y
+la pila del error (ficheros sin directorios) y las etiquetas del contrato (`area`, `codigo`,
+`version`, `build`, `plataforma`, `proceso` —`stdio` o `serve-http`— y `arranque`) y las propias `tool`
+y `kind`. Nunca el mensaje de una excepción, el contenido ni el título de una nota, rutas, nombres de
+espacio o de carpeta, argumentos de herramienta, tokens, cabeceras, ids de cuenta ni el nombre de la
+máquina, tampoco en el conector multiusuario. Es el informe de servidor de
+`@fodaveg/bugsink-reporter` (sobre `@sentry/core`), que se carga solo con el primer error. Se apaga
+con `HEBRA_MCP_ERRORES=0`. El paquete viene del registro npm de Forgejo (`.npmrc`): instalar
+necesita un token de lectura de paquetes (`deploy/README-deploy.md`).
 
 ## Conector remoto de Claude y Codex (`serve-http`)
 

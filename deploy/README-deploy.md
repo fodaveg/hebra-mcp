@@ -165,6 +165,14 @@ EDGE_CONFD=/srv/edge/conf.d       # conf.d del Caddy compartido
    `HEBRA_MCP_ENV_FILE` (por defecto `$REMOTE_DIR/.env`), `DEPLOY_REGISTRY`
    (`git.dualhand.com/fodaveg`), `DOCKER_PLATFORM`.
 
+   **Paquete privado** (Fase 4a del informe de errores): `@fodaveg/bugsink-reporter` viene del
+   registro npm de Forgejo (scope `@fodaveg` en `.npmrc`), que pide token de lectura de paquetes.
+   El `npm ci` de la imagen lo recibe como secreto de BuildKit `forgejo_npmrc` (`deploy/Dockerfile`,
+   `required`): `docker buildx build --secret id=forgejo_npmrc,src=<fichero con SOLO la línea
+   //git.dualhand.com/api/packages/fodaveg/npm/:_authToken=<token>>`. `deploy_build_push`
+   (`deploy/lib/deploy-registro.sh`) aún no pasa ese `--secret`: hasta que lo haga, la build de la
+   imagen falla en el `npm ci` y el deploy para antes de subir nada.
+
    Deploy normal del HEAD:
 
    1. Exige árbol limpio (`git status --porcelain` vacío, que incluye cambios
