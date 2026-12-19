@@ -103,6 +103,11 @@ case "$1" in
     exit 0 ;;
   buildx)
     if [ "$2" = build ]; then
+      # Como la imagen real: sin el secreto del registro npm el npm ci falla.
+      case " $* " in
+        *" --secret id=forgejo_npmrc,src="*) ;;
+        *) echo "ERROR: build sin --secret id=forgejo_npmrc,src=<fichero> (simulado)" >&2; exit 1 ;;
+      esac
       [ -n "$meta" ] && [ -n "\${FAKE_BUILD_DIGEST:-}" ] &&
         printf '{\\n  "containerimage.config.digest": "sha256:%064d",\\n  "containerimage.digest": "%s"\\n}\\n' 0 "$FAKE_BUILD_DIGEST" > "$meta"
       exit "\${FAKE_BUILD_RC:-0}"
@@ -148,6 +153,9 @@ interface Run {
 
 let tmp: string;
 let fakeLog: string;
+/** El secreto del registro npm de Forgejo del test (modo 600, de quien corre el test). */
+let npmrcFile = '';
+const NPMRC_LINE = '//git.dualhand.com/api/packages/fodaveg/npm/:_authToken=CENTINELA-token\n';
 
 function writeExec(path: string, content: string): void {
 	mkdirSync(dirname(path), { recursive: true });
@@ -162,6 +170,7 @@ function baseEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
 		PATH: `${join(tmp, 'bin')}:${process.env.PATH}`,
 		FAKE_LOG: fakeLog,
 		RELEASE_STABLE_SECS: '0',
+		FORGEJO_NPMRC_FILE: npmrcFile,
 		GIT_CONFIG_GLOBAL: '/dev/null',
 		GIT_CONFIG_NOSYSTEM: '1',
 		GIT_AUTHOR_NAME: 't',
@@ -203,6 +212,8 @@ beforeEach(() => {
 	writeExec(join(tmp, 'bin', 'npm'), FAKE_NODE);
 	writeExec(join(tmp, 'bin', 'node'), FAKE_NODE);
 	writeFileSync(join(tmp, 'srv', 'compose.yml'), COMPOSE);
+	npmrcFile = join(tmp, 'forgejo.npmrc');
+	writeFileSync(npmrcFile, NPMRC_LINE, { mode: 0o600 });
 });
 
 afterEach(() => {
@@ -391,7 +402,7 @@ function buildTemplate(root: string): void {
 	gitIn(root, 'init', '-q', '-b', 'main', work);
 	mkdirSync(join(work, 'deploy', 'lib'), { recursive: true });
 	copyFileSync(join(ROOT, 'deploy', 'publicar.sh'), join(work, 'deploy', 'publicar.sh'));
-	for (const f of ['deploy-registro.sh', 'remote-release.sh', 'docker-platform.sh']) {
+	for (const f of ['deploy-registro.sh', 'remote-release.sh', 'docker-platform.sh', 'forgejo-npmrc.sh']) {
 		copyFileSync(join(ROOT, 'deploy', 'lib', f), join(work, 'deploy', 'lib', f));
 	}
 	writeFileSync(join(work, 'deploy', 'compose.yml'), COMPOSE);
@@ -606,7 +617,7 @@ describe('publicar.sh de punta a punta (docker, ssh, npm y node falsos)', () => 
 		const build = dockerCalls().find((c) => c.startsWith('buildx build'));
 		expect(build).toMatch(
 			new RegExp(
-				`--platform linux/arm64 --label org.opencontainers.image.revision=${head} --build-arg BASE_REGISTRY=git.dualhand.com/fodaveg/espejo --metadata-file .* -f deploy/Dockerfile -t ${REG}:${head} --push \\.$`
+				`--platform linux/arm64 --label org.opencontainers.image.revision=${head} --build-arg BASE_REGISTRY=git.dualhand.com/fodaveg/espejo --secret id=forgejo_npmrc,src=\\S+ --metadata-file .* -f deploy/Dockerfile -t ${REG}:${head} --push \\.$`
 			)
 		);
 		expect(lines(`${fakeLog}.node`)).toEqual(expect.arrayContaining(['npm run check', 'npm run build']));
@@ -628,6 +639,53 @@ describe('publicar.sh de punta a punta (docker, ssh, npm y node falsos)', () => 
 		expect(lines(`${fakeLog}.gate`)).toEqual([]);
 		expect(built()).toBe(false);
 		expect(sentScript()).toContain(`release_main apply /srv/hebra-mcp/deploy mcp ${VAR} ${REF_A}`);
+	});
+
+	it('la build lleva el secreto del registro npm y su valor no sale en la salida', () => {
+		const r = deploy([], missing());
+		expect(r.code, r.stderr).toBe(0);
+		const build = dockerCalls().find((c) => c.startsWith('buildx build'));
+		expect(build).toContain(`--secret id=forgejo_npmrc,src=${npmrcFile}`);
+		expect(r.stdout + r.stderr).not.toContain('CENTINELA');
+	});
+
+	it.each([
+		['sin el fichero', () => rmSync(npmrcFile), 'falta '],
+		['con el modo 644', () => chmodSync(npmrcFile, 0o644), 'modo 644; tiene que ser 400 o 600'],
+		['sin la línea del registro', () => writeFileSync(npmrcFile, 'otra=cosa\n', { mode: 0o600 }), 'no tiene la línea']
+	])('%s: para ANTES del gate y sin construir', (_name, breakIt, message) => {
+		breakIt();
+		const r = deploy([], missing());
+		expect(r.code).not.toBe(0);
+		expect(r.stderr).toContain(message);
+		expect(lines(`${fakeLog}.gate`)).toEqual([]);
+		expect(built()).toBe(false);
+		expect(ssh()).toEqual([]);
+	});
+
+	it('con una ruta con coma o con un dueño que no es quien publica, para sin construir', () => {
+		const comma = deploy([], { ...missing(), FORGEJO_NPMRC_FILE: `${npmrcFile},src=/etc/passwd` });
+		expect(comma.code).not.toBe(0);
+		expect(comma.stderr).toContain('no puede llevar comas');
+		writeExec(join(tmp, 'bin', 'id'), '#!/usr/bin/env bash\necho 424242\n');
+		const owner = deploy([], missing());
+		expect(owner.code).not.toBe(0);
+		expect(owner.stderr).toContain('tiene que ser de quien publica');
+		expect(built()).toBe(false);
+	});
+
+	it('si stat falla, lo dice en vez de abortar mudo', () => {
+		writeExec(join(tmp, 'bin', 'stat'), '#!/usr/bin/env bash\nexit 1\n');
+		const r = deploy([], missing());
+		expect(r.code).not.toBe(0);
+		expect(r.stderr).toContain('stat falló');
+		expect(built()).toBe(false);
+	});
+
+	it('el doble de docker falla si la build no lleva --secret (como la imagen real)', () => {
+		const r = sh(LOCAL_LIB, 'docker buildx build --push . ; echo "rc=$?"');
+		expect(r.stdout + r.stderr).toContain('build sin --secret id=forgejo_npmrc');
+		expect(r.stdout).toContain('rc=1');
 	});
 
 	it('registro sin credenciales o caído: para ANTES del gate y sin desplegar', () => {

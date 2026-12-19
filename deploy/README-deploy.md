@@ -170,8 +170,12 @@ EDGE_CONFD=/srv/edge/conf.d       # conf.d del Caddy compartido
    El `npm ci` de la imagen lo recibe como secreto de BuildKit `forgejo_npmrc` (`deploy/Dockerfile`,
    `required`): `docker buildx build --secret id=forgejo_npmrc,src=<fichero con SOLO la línea
    //git.dualhand.com/api/packages/fodaveg/npm/:_authToken=<token>>`. `deploy_build_push`
-   (`deploy/lib/deploy-registro.sh`) aún no pasa ese `--secret`: hasta que lo haga, la build de la
-   imagen falla en el `npm ci` y el deploy para antes de subir nada.
+   (`deploy/lib/deploy-registro.sh`) pasa ese `--secret` con el fichero de `FORGEJO_NPMRC_FILE` (por
+   defecto `~/.config/hebra-mcp/forgejo.npmrc`, de quien publica y en modo 400 o 600, sin comas en la
+   ruta). `deploy/lib/forgejo-npmrc.sh` lo comprueba ANTES del gate, solo si hay que construir; sin
+   fichero, con otro dueño u otro modo, o si `stat` falla, el deploy para sin construir. hebra-server
+   hace la misma comprobación en su `deploy/corte/lib.sh` (repos separados: la forma es la misma, el
+   código no se comparte; allí el dueño tiene que ser root).
 
    Deploy normal del HEAD:
 
@@ -313,6 +317,17 @@ EDGE_CONFD=/srv/edge/conf.d       # conf.d del Caddy compartido
 
 **No hay `git pull` en el servidor**, por el submódulo privado (ver arriba): el
 servidor solo baja la imagen del registro.
+
+## Informe de errores a Bugsink (Fase 4a): qué cambia en los informes
+
+El informe usa `@fodaveg/bugsink-reporter` (`src/log/error-reports.ts`). Al mirar Bugsink:
+
+- `environment` es SIEMPRE `produccion` (antes iba por modo). El modo (`stdio` o `serve-http`) va al tag
+  `proceso`.
+- Los tags pasan a los del contrato: `area` (`servicio`, `herramienta` o `proceso`), `codigo` y `variante`;
+  la huella es `[area, codigo, variante?]` y la `release`, `hebra-mcp@<versión>+<build>`.
+- Hay que **repetir los filtros y las alertas de Bugsink** que usaran el entorno o los tags antiguos, con
+  los nombres nuevos.
 
 ## Migración al volumen cifrado (19 oct 2026)
 

@@ -39,6 +39,8 @@
 DEPLOY_LIB_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=deploy/lib/docker-platform.sh
 source "$DEPLOY_LIB_DIR/docker-platform.sh"
+# shellcheck source=deploy/lib/forgejo-npmrc.sh
+source "$DEPLOY_LIB_DIR/forgejo-npmrc.sh"
 
 SSH_HOST="${SSH_HOST:-lumbre-arm}" # alias de ~/.ssh/config (204.168.147.11)
 DEPLOY_REGISTRY="${DEPLOY_REGISTRY:-git.dualhand.com/fodaveg}"
@@ -356,6 +358,7 @@ deploy_build_push() {
   docker buildx build --platform "$platform" \
     --label "org.opencontainers.image.revision=$sha" \
     --build-arg BASE_REGISTRY=git.dualhand.com/fodaveg/espejo \
+    --secret "id=forgejo_npmrc,src=$FORGEJO_NPMRC_FILE" \
     --metadata-file "$meta" \
     ${DEPLOY_DOCKERFILE:+-f "$DEPLOY_DOCKERFILE"} \
     -t "$tag" --push "$DEPLOY_CONTEXT" >&2 || {
@@ -555,10 +558,12 @@ deploy_head() {
       echo "==> La imagen no está en el registro: se CONSTRUYE y se sube."
       if [ "$DEPLOY_DRY_RUN" = 1 ]; then
         deploy_build_steps
-        echo "    docker buildx build --platform $platform -t $tag --metadata-file <tmp> --push $DEPLOY_CONTEXT"
+        echo "    secreto npm de Forgejo ($FORGEJO_NPMRC_FILE): fichero, modo y dueño comprobados antes del gate"
+        echo "    docker buildx build --platform $platform -t $tag --secret id=forgejo_npmrc --metadata-file <tmp> --push $DEPLOY_CONTEXT"
         echo "    huella de --metadata-file, comprobada en el registro"
         ref="$repo@<huella que devuelva el registro tras el push>"
       else
+        deploy_require_forgejo_npmrc || return 1
         deploy_prepare_build || return 1
         digest="$(deploy_build_push "$repo" "$tag" "$platform" "$sha")" || return 1
         echo "==> Subida: $tag -> $digest"
