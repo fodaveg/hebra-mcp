@@ -389,8 +389,10 @@ Mover a un ID del JDex (D19, 19 oct 2026; `src/store/jd-move.ts`, `src/store/jd-
   `hebra_mcp_operations` (huella `["jdMove", modo, planId]`, la pieza como destino) y su
   `replayed` si lo que nombra sigue visible. Aplicar marca el plan como aplicado; desde ahí se
   guarda 7 días (`JD_MOVE_UNDO_RETENTION_MS`) y no cuenta para el tope de 50 sin aplicar. Un
-  plan aplicado solo se repite con el MISMO `operationId` (lo sirve el registro); con otro,
-  también tras deshacerlo, `plan_expired`. `hiddenOperationTarget` y la puerta final conocen
+  plan aplicado solo se repite con el MISMO `operationId` (lo sirve el registro; el registro se
+  abre en `started` tras mover y ANTES de marcar el plan, así que un proceso que muera entre una
+  cosa y otra se completa con el mismo id sin mover dos veces, MCR-04); con otro, también tras
+  deshacerlo, `plan_expired`. `hiddenOperationTarget` y la puerta final conocen
   las carpetas, así que el `operationId` de un movimiento de carpeta reutilizado en otra
   escritura da `operation_id_reused`, como el de una nota o un fichero.
   Deshacer solo vale para un plan aplicado y con la misma configuración de privados con que

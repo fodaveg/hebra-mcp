@@ -392,13 +392,24 @@ export async function runJdMove(
       port = movePort;
       const enginePort = hooks.port ? hooks.port(movePort) : movePort;
       const piece = plan.moves[0]!;
+      // Tras mover y ANTES de marcar el plan (MCR-04): si el proceso muere entre una cosa y
+      // otra, el reintento con el mismo `operationId` encuentra el registro en `started` y
+      // completa lo que falte. Con un rechazo del motor no se abre: no deja registro.
+      const beginOperation = (): void =>
+        log.begin({ operationId: request.operationId, fingerprint, noteId: piece.id, targetBodySha256: '', now });
       let report: JdMoveApplyReport | JdMoveUndoReport;
       if (request.mode === 'apply') {
-        // Un plan ya aplicado solo se repite con el MISMO `operationId` (lo sirve el registro,
-        // arriba): con otro, aunque se haya deshecho, `plan_expired`. Sin aplicar, la hora.
-        if (record.appliedAt !== null || now - record.createdAt > JD_PLAN_APPLY_TTL_MS) throw writeRejected('plan_expired');
+        // Un plan ya aplicado solo se repite con el MISMO `operationId`: con otro, aunque se
+        // haya deshecho, `plan_expired`. El mismo lo sirve el registro (arriba) si llegó a
+        // `done`; si se quedó en `started` (el proceso murió tras aplicar y marcar el plan,
+        // antes de cerrar el registro: MCR-04), se completa sin volver a mover lo ya movido.
+        // Sin aplicar, la hora.
+        const resuming = previous?.state === 'started';
+        const spent = record.appliedAt !== null ? !resuming : now - record.createdAt > JD_PLAN_APPLY_TTL_MS;
+        if (spent) throw writeRejected('plan_expired');
         const outcome = await applyMovePlan(enginePort, plan);
         if (!outcome.ok) throw jdRejected(outcome.code);
+        beginOperation();
         store.jdPlans.markApplied(request.planId, now);
         report = {
           mode: 'apply',
@@ -418,6 +429,7 @@ export async function runJdMove(
         }
         const outcome = await applyUndoMovePlan(enginePort, planUndoMove(plan));
         if (!outcome.ok) throw jdRejected(outcome.code);
+        beginOperation();
         report = {
           mode: 'undo',
           planId: request.planId,
@@ -427,7 +439,6 @@ export async function runJdMove(
         };
         for (const item of outcome.value.restored) written.push({ kind: item.kind, id: item.id });
       }
-      log.begin({ operationId: request.operationId, fingerprint, noteId: piece.id, targetBodySha256: '', now });
       log.finish(request.operationId, report);
       return { result: report, wrote: written.length > 0 };
     });

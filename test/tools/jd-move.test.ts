@@ -5,6 +5,7 @@
  * si algo cambió entre simular y aplicar; deshacer, también con una pieza que se movió
  * después (`not_where_left`).
  */
+import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { LibraryMovePort } from '../../src/jd';
 import { runJdMove } from '../../src/store/jd-move';
@@ -243,6 +244,32 @@ describe('hebra_jd_move (D19)', () => {
       value: { ...applied, replayed: true }
     });
     expect(h.rawNotes().find((note) => note.id === noteId)!.folderId).toBe('root');
+  });
+
+  it('un apply cuyo proceso murió tras mover y marcar el plan se completa con el mismo operationId (MCR-04)', async () => {
+    let noteId = '';
+    h = await startJd({
+      prepare: async (engine) => {
+        noteId = (await createNote(engine, null, '# Aplicada\n')).id;
+      }
+    });
+    const plan = await simulate({ kind: 'note', id: noteId, toId: '21.11' });
+    await apply(plan.planId, 'op-lost');
+    // La muerte entre marcar el plan y cerrar el registro: el registro queda en `started`.
+    const db = new DatabaseSync(h.test.sqlitePath);
+    try {
+      db.prepare("UPDATE hebra_mcp_operations SET state = 'started', result = NULL WHERE operation_id = ?").run('op-lost');
+    } finally {
+      db.close();
+    }
+    const retried = await apply(plan.planId, 'op-lost');
+    expect(retried).toMatchObject({ mode: 'apply', moved: [], alreadyDone: [{ kind: 'note', id: noteId }] });
+    expect(h.rawNotes().find((note) => note.id === noteId)!.folderId).toBe(h.ids.id2111);
+    // Otro `operationId` sobre el mismo plan sigue siendo `plan_expired`.
+    expect(await h.call('hebra_jd_move', { mode: 'apply', planId: plan.planId, operationId: 'op-other' })).toEqual({
+      isError: true,
+      value: { error: 'plan_expired' }
+    });
   });
 
   it('el operationId de un apply de carpeta, en otra herramienta, da operation_id_reused', async () => {
