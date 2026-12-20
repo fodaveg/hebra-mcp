@@ -250,8 +250,9 @@ export class LibraryInstance implements NoteWriteTarget {
   private closePromise: Promise<void> | null = null;
   /** `settleUploads` en curso o hecho: el cierre lo pide una sola vez. */
   private settling: Promise<void> | null = null;
-  /** La lista durable ya nombra esta biblioteca por una escritura (`afterWrite`). */
-  private ledgerMarked = false;
+  /** La anotación en la lista durable de esta biblioteca, en curso o hecha (`markPending`); se
+   *  borra al cerrar la ronda de `settleUploads` y si la anotación falla. */
+  private ledgerMark: Promise<void> | null = null;
   private markShuttingDown!: () => void;
   /** El proceso se apaga (`beginShutdown`): la ronda final de cerrar espera menos (`SHUTDOWN_ROUND_WAIT_MS`). */
   private processShutdown = false;
@@ -433,6 +434,7 @@ export class LibraryInstance implements NoteWriteTarget {
       });
       this.runner = runner;
       this.options.uploadLedger?.opened(this.ledgerSpace, () => this.settleUploads());
+      await this.markIfUploadsPending(runner);
       runner.start();
     }
     await this.openWriterSocket();
@@ -539,20 +541,40 @@ export class LibraryInstance implements NoteWriteTarget {
   }
 
   /**
-   * Tras cada escritura: la ronda de después (§8) y, la primera vez, la anotación en la lista
-   * durable. Con ella, si el proceso muere antes de subir, el barrido del arranque siguiente
-   * encuentra esta biblioteca aunque nadie vuelva a usarla. Una anotación de más se limpia sola:
-   * el barrido abre, ve que no queda nada y la quita.
+   * Apunta esta biblioteca en la lista durable, la primera vez tras abrirla o liquidarla. Con
+   * ella, si el proceso muere antes de subir, el barrido del arranque siguiente encuentra esta
+   * biblioteca aunque nadie vuelva a usarla. Una anotación de más se limpia sola: el barrido abre,
+   * ve que no queda nada y la quita. Nunca rechaza: sin lista no hay reintento, pero la escritura
+   * sigue en la SQLite.
    */
-  private afterWrite(): void {
+  private markPending(): Promise<void> {
     const ledger = this.options.uploadLedger;
-    if (ledger && !this.ledgerMarked) {
-      this.ledgerMarked = true;
-      void ledger.record(this.ledgerSpace, 'retry').catch(() => {
-        this.ledgerMarked = false;
-        logEvent({ event: 'pending_uploads.write', result: 'failed' });
-      });
+    if (!ledger) return Promise.resolve();
+    this.ledgerMark ??= ledger.record(this.ledgerSpace, 'retry').catch(() => {
+      this.ledgerMark = null;
+      logEvent({ event: 'pending_uploads.write', result: 'failed' });
+    });
+    return this.ledgerMark;
+  }
+
+  /**
+   * Al abrir como escritor, reconstruye la anotación a partir de lo que dice la SQLite (MCR-02):
+   * si un proceso anterior murió tras confirmar una escritura y antes de anotarla en la lista,
+   * las subidas siguen ahí y esta apertura las nombra, para que otra muerte antes de subirlas no
+   * las deje sin nombrar. Si el estado no se puede leer, no anota nada. Nunca rechaza.
+   */
+  private async markIfUploadsPending(runner: SyncRunner): Promise<void> {
+    if (!this.options.uploadLedger) return;
+    try {
+      if (retryableUploads(await runner.syncStatus()) > 0) await this.markPending();
+    } catch {
+      // Sin estado legible no se anota: la ronda del arranque las sube igualmente.
     }
+  }
+
+  /** Tras cada escritura: la anotación, si faltaba, y la ronda de después (§8). */
+  private afterWrite(): void {
+    void this.markPending();
     void this.runner?.requestRound();
   }
 
@@ -613,7 +635,7 @@ export class LibraryInstance implements NoteWriteTarget {
       // Sin lista no hay reintento, pero la escritura sigue en la SQLite y sube al volver a abrir.
       logEvent({ event: 'pending_uploads.write', result: 'failed' });
     } finally {
-      this.ledgerMarked = false;
+      this.ledgerMark = null;
     }
   }
 

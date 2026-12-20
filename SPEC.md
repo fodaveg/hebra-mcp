@@ -2838,6 +2838,8 @@ cambie algo (cliente desfasado, credencial revocada). No guarda títulos, `sub`,
 Un fichero ilegible no impide arrancar: se trata como vacío y se registra; las escrituras siguen en
 cada SQLite y suben al volver a abrirla. Los temporales que deje un corte se borran al abrir la lista.
 
+La anotación de una biblioteca la hace la primera escritura tras abrirla (en `afterWrite`, tras confirmar en SQLite). Si el proceso muere entre una cosa y otra (una ventana de milisegundos), la escritura sigue en la SQLite: al abrir como escritor, `LibraryInstance` mira las subidas sin hacer y, si las hay, anota la biblioteca antes de arrancar la ronda (MCR-02), para que otra muerte antes de subirlas no las deje sin nombrar. Con la cuenta sin abrir de nuevo no hay quien las suba: es el límite que se acepta, porque anotar antes de confirmar exigiría una transacción entre la SQLite y `control/`.
+
 - El barrido recorre las entradas de una en una, a propósito: abrir una biblioteca cuesta memoria y
   el barrido no compite con las peticiones por ella. Cada elemento tiene 90 s; pasado el plazo se
   sigue con el siguiente y ese no se repite hasta que termine.
