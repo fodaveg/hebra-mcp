@@ -276,10 +276,15 @@ describe('hebra_jd_move (D19)', () => {
     };
   }
 
-  async function applyDying(point: 'markApplied' | 'finish', planId: unknown, operationId: string): Promise<void> {
+  async function moveDying(
+    mode: 'apply' | 'undo',
+    point: 'markApplied' | 'finish',
+    planId: unknown,
+    operationId: string
+  ): Promise<void> {
     const { death, target } = dyingTarget(point);
     await expect(
-      runJdMove(target, { mode: 'apply', planId: String(planId), operationId, privacy: JD_DEFAULT_CONFIG }, () => undefined)
+      runJdMove(target, { mode, planId: String(planId), operationId, privacy: JD_DEFAULT_CONFIG }, () => undefined)
     ).rejects.toBe(death);
   }
 
@@ -295,7 +300,7 @@ describe('hebra_jd_move (D19)', () => {
 
   it('un apply cuyo proceso murió tras mover y antes de marcar el plan: el reintento lo marca y cierra, sin mover (MCR-04)', async () => {
     const { noteId, plan } = await simulatedNoteMove('Aplicada');
-    await applyDying('markApplied', plan.planId, 'op-lost');
+    await moveDying('apply', 'markApplied', plan.planId, 'op-lost');
     expect(h!.rawNotes().find((note) => note.id === noteId)!.folderId).toBe(h!.ids.id2111);
 
     const retried = await apply(plan.planId, 'op-lost');
@@ -310,7 +315,7 @@ describe('hebra_jd_move (D19)', () => {
 
   it('un apply que murió tras marcar el plan y se deshizo después: el reintento no vuelve a mover (MCR-04)', async () => {
     const { noteId, plan } = await simulatedNoteMove('Deshecha');
-    await applyDying('finish', plan.planId, 'op-lost');
+    await moveDying('apply', 'finish', plan.planId, 'op-lost');
     const undone = await h!.call('hebra_jd_move', { mode: 'undo', planId: plan.planId, operationId: 'op-undo' });
     expect(undone.isError).toBe(false);
     expect(h!.rawNotes().find((note) => note.id === noteId)!.folderId).toBe('root');
@@ -318,6 +323,22 @@ describe('hebra_jd_move (D19)', () => {
     const retried = await apply(plan.planId, 'op-lost');
     expect(retried).toMatchObject({ mode: 'apply', moved: [], alreadyDone: [{ kind: 'note', id: noteId }] });
     expect(h!.rawNotes().find((note) => note.id === noteId)!.folderId).toBe('root');
+  });
+
+  it('un undo que saltó una pieza movida después y murió antes de cerrar: el reintento sigue diciendo not_where_left (MCR-04)', async () => {
+    const { noteId, plan } = await simulatedNoteMove('Movida luego');
+    await apply(plan.planId, 'op-a');
+    await h!.withEngine((engine) => engine.noteMove(noteId, h!.ids.id2112));
+    await moveDying('undo', 'finish', plan.planId, 'op-undo');
+
+    const retried = await h!.call('hebra_jd_move', { mode: 'undo', planId: plan.planId, operationId: 'op-undo' });
+    expect(retried.isError).toBe(false);
+    expect(retried.value).toMatchObject({
+      mode: 'undo',
+      restored: [],
+      skipped: [{ kind: 'note', id: noteId, reason: 'not_where_left' }]
+    });
+    expect(h!.rawNotes().find((note) => note.id === noteId)!.folderId).toBe(h!.ids.id2112);
   });
 
   it('el operationId de un apply de carpeta, en otra herramienta, da operation_id_reused', async () => {

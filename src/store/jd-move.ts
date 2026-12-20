@@ -318,22 +318,20 @@ async function simulate(
  * Lo que responde un reintento cuyo registro quedó en `started` (MCR-04): el proceso murió
  * tras mover y antes de cerrarlo. NO se llama otra vez al motor: lo movido ya está hecho, o se
  * deshizo después, y volver a moverlo sería deshacer lo que el agente ya deshizo. Se marca el
- * plan si faltaba, y toda pieza va a `alreadyDone` o `alreadyRestored`; lo que creó o movió el
- * proceso muerto no se conserva, así que `created`, `existing`, `moved` y `restored` van vacíos.
+ * plan si faltaba y toda pieza va a `alreadyDone`; lo que creó o movió el proceso muerto no se
+ * conserva, así que `created`, `existing` y `moved` van vacíos. Solo `apply`: un `undo` repite el
+ * motor, que es idempotente y sabe qué piezas salta (`not_where_left`), dato que no se conserva.
  */
 function resumedReport(
   store: NoteWriteStore,
-  request: JdMoveRequest & { mode: 'apply' | 'undo' },
+  planId: string,
   plan: MovePlan,
   appliedAt: number | null,
   now: number
-): JdMoveApplyReport | JdMoveUndoReport {
+): JdMoveApplyReport {
   const items = plan.moves.map(itemOf);
-  if (request.mode === 'undo') {
-    return { mode: 'undo', planId: request.planId, restored: [], alreadyRestored: items, skipped: [] };
-  }
-  if (appliedAt === null) store.jdPlans.markApplied(request.planId, now);
-  return { mode: 'apply', planId: request.planId, id: plan.id, created: [], existing: [], moved: [], alreadyDone: items };
+  if (appliedAt === null) store.jdPlans.markApplied(planId, now);
+  return { mode: 'apply', planId: planId, id: plan.id, created: [], existing: [], moved: [], alreadyDone: items };
 }
 
 /**
@@ -410,8 +408,8 @@ export async function runJdMove(
         throw writeRejected('plan_not_found');
       }
       const plan = record.plan;
-      if (previous?.state === 'started') {
-        const resumed = resumedReport(store, request, plan, record.appliedAt, now);
+      if (previous?.state === 'started' && request.mode === 'apply') {
+        const resumed = resumedReport(store, request.planId, plan, record.appliedAt, now);
         log.finish(request.operationId, resumed);
         return { result: resumed, wrote: false };
       }
