@@ -81,7 +81,7 @@ Las listas se paginan con el `nextCursor` recibido; `null` es el final.
   `hebra_list_tags`, `hebra_list_folders` (`path` para crear, `id` para mover).
 - Propiedades: `hebra_list_properties` (qué claves y valores hay), `hebra_query_properties`
   (notas que cumplen filtros, sin leerlas).
-- Escribir: `hebra_create_note` (buscar antes), `hebra_append_to_note` (con `operationId`, no
+- Escribir: `hebra_create_note` (con `operationId`, no duplica al reintentar; sin él, buscar antes), `hebra_append_to_note` (con `operationId`, no
   duplica al reintentar), `hebra_edit_note`, `hebra_replace_in_notes`
   ([sustituir en varias notas](references/sustituir-en-varias-notas.md)).
 - Organizar: `hebra_move_note`, `hebra_set_favorite`, `hebra_set_archived`, `hebra_set_hidden`

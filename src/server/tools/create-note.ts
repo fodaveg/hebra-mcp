@@ -15,6 +15,10 @@
  * con `not_found`, como una carpeta privada o inexistente. Antes de esa decisión la nota
  * se creaba y la salida decía `hidden: true`.
  *
+ * `operationId` opcional (MCP-01, 20 dic 2026): el mismo registro que `hebra_append_to_note`. Con
+ * él, reintentar tras un corte (`busy_other_instance`) no crea otra nota y devuelve la primera con
+ * `replayed: true`; con otra petición, `operation_id_reused`. Sin él, cada llamada crea una.
+ *
  * Perezosa (A5 del plan de memoria, 6 nov 2026): se registra con `privacyLoad: 'lazy'` sin
  * cargar ninguna nota en el filtro, porque no juzga ninguna: decide solo con carpetas
  * (`folderIdForPath`, `isFolderHidden`, `folderPath`), la etiqueta privada la rechaza el
@@ -27,22 +31,27 @@ import { logEvent } from '../../log/logger';
 import { ToolError, tooLarge } from '../errors';
 import { usageOf, type ToolContext } from '../context';
 import { jsonTextBytes, NOTE_BODY_MAX_BYTES } from '../../store/writes';
+import { requireValidOperationId } from './guards';
 import { mapWriteError } from './write-errors';
 
 export interface CreateNoteOutput {
   id: string;
   title: string;
   folderPath: string;
+  /** Reintento con el mismo `operationId`: la nota que se creó la primera vez. */
+  replayed?: true;
 }
 
 export async function runCreateNote(
   ctx: ToolContext,
-  input: { body: string; folder?: string }
+  input: { body: string; folder?: string; operationId?: string }
 ): Promise<CreateNoteOutput> {
   if (!ctx.write) throw new ToolError('invalid_input');
   // Antes de mirar carpetas: el tope honesto de una nota, en bytes del sobre (`NOTE_BODY_MAX_BYTES`).
   const bodyBytes = jsonTextBytes(input.body);
   if (bodyBytes > NOTE_BODY_MAX_BYTES) throw tooLarge('body', NOTE_BODY_MAX_BYTES, bodyBytes, 'bytes');
+
+  if (input.operationId !== undefined) requireValidOperationId(input.operationId);
 
   const folderId =
     input.folder === undefined ? ROOT_FOLDER_ID : ctx.privacy.folderIdForPath(input.folder);
@@ -53,6 +62,7 @@ export async function runCreateNote(
     result = await ctx.write.createNote({
       body: input.body,
       folderId,
+      ...(input.operationId !== undefined ? { operationId: input.operationId } : {}),
       privacy: ctx.privacyConfig
     });
   } catch (error) {
@@ -72,5 +82,10 @@ export async function runCreateNote(
   // rastro (A5).
   used.noteVisible(result.id);
   used.folder(result.folderId, folderPath);
-  return { id: result.id, title: result.title, folderPath };
+  return {
+    id: result.id,
+    title: result.title,
+    folderPath,
+    ...(result.replayed === true ? { replayed: true as const } : {})
+  };
 }

@@ -272,6 +272,10 @@ export interface CreateNoteInput {
   body: string;
   /** Carpeta existente; `null`/ausente = la raíz. */
   folderId?: string | null;
+  /** Idempotencia opcional (MCP-01, 20 dic 2026), con el MISMO registro que `appendToNote`:
+   *  reintentar con el mismo id y la misma petición no crea otra nota y devuelve la
+   *  primera (`replayed`). Sin él, cada llamada crea una, como siempre. */
+  operationId?: string;
   /** Igual que `EditNoteInput.privacy`: la configuración de quien pide, aplicada dentro
    *  del turno de la escritura. */
   privacy: PrivacyConfig;
@@ -281,6 +285,8 @@ export interface CreateNoteResult {
   id: string;
   title: string;
   folderId: string;
+  /** Reintento con el mismo `operationId`: la nota que se creó la primera vez. */
+  replayed?: true;
 }
 
 export interface AppendToNoteInput {
@@ -793,6 +799,46 @@ function appendFingerprint(input: AppendToNoteInput): string {
   );
 }
 
+/** Igual que `appendFingerprint` (mismo registro): la carpeta va en la huella, porque el
+ *  mismo cuerpo en otra carpeta es otra petición. */
+function createFingerprint(input: CreateNoteInput): string {
+  return sha256Hex(JSON.stringify(['createNote', input.body, input.folderId ?? ROOT_FOLDER_ID]));
+}
+
+/**
+ * Lo que `createNote` responde a un reintento (MCP-01), o `null` si hay que crear: el
+ * registro `done` devuelve la nota creada, y un `started` cuyo cuerpo en la nota ya es el
+ * resultante se cierra y se devuelve igual. Una nota creada que ya no se ve es `not_found`,
+ * y una de la papelera `note_not_found`, como en `appendToNote`: nunca se devuelve el id de
+ * algo que el agente no puede ver.
+ */
+async function replayedCreate(
+  store: NoteWriteStore,
+  input: CreateNoteInput,
+  operationId: string,
+  fingerprint: string,
+  now: number
+): Promise<CreateNoteResult | null> {
+  const filter = privacyInTurnFor(store, input.privacy, []);
+  const previous = priorOperation(
+    store.operations,
+    operationId,
+    fingerprint,
+    now,
+    hiddenOperationTarget(store, filter, input.privacy)
+  );
+  if (!previous) return null;
+  const note = await store.noteRead(previous.noteId);
+  if (previous.state === 'started' && note?.bodySha256 !== previous.targetBodySha256) return null;
+  if (!note || note.trashedAt !== null) throw new LibraryError('note_not_found');
+  if (privacyInTurnFor(store, input.privacy, [note.id]).isHiddenNote(note.id)) {
+    throw writeRejected('not_found');
+  }
+  const created = { id: note.id, title: note.title, folderId: note.folderId };
+  if (previous.state === 'started') store.operations.finish(operationId, created);
+  return { ...created, replayed: true };
+}
+
 /**
  * Primer paso de toda escritura con `operationId` (`editNote`, `restoreVersion`,
  * `addAttachment` y, desde el 10 oct 2026, `appendToNote`), dentro del turno: purga lo
@@ -1024,9 +1070,23 @@ export class NoteWriter {
    * carpeta tiene que existir y ser visible, y el cuerpo no puede llevar una etiqueta
    * privada (decisión 4 de David, 28 sep 2026: el MCP no le pone una etiqueta privada a
    * ninguna nota). Si no, `not_found` sin crear nada.
+   *
+   * Con `operationId` (MCP-01, 20 dic 2026), el mismo registro que `appendToNote`: el mismo
+   * id con otra petición, `operation_id_reused`; con la misma, si ya se creó se devuelve esa
+   * nota con `replayed` sin crear otra ni pedir ronda. El registro se abre tras `noteCreate`
+   * (necesita el id de la nota) y antes de `noteSave`; un `started` cuyo cuerpo no es el
+   * resultante no se guardó, y se crea de nuevo.
    */
   async createNote(input: CreateNoteInput): Promise<CreateNoteResult> {
+    const { operationId } = input;
+    const fingerprint = operationId === undefined ? null : createFingerprint(input);
     const result = await this.target.writeExclusive(async (store) => {
+      const now = Date.now();
+      const replay =
+        operationId === undefined || fingerprint === null
+          ? null
+          : await replayedCreate(store, input, operationId, fingerprint, now);
+      if (replay) return replay;
       // Antes de `noteCreate`, que confirma su propia transacción: si `noteSave` fallara
       // después (`invalid_locked_body`), quedaría una nota vacía huérfana; y con una
       // cabecera v1 válida, una nota «bloqueada» con lo que el agente escribió. El MCP
@@ -1044,14 +1104,26 @@ export class NoteWriter {
         throw writeRejected('not_found');
       }
       const note = await store.noteCreate(folderId);
+      if (operationId !== undefined && fingerprint !== null) {
+        store.operations.begin({
+          operationId,
+          fingerprint,
+          noteId: note.id,
+          targetBodySha256: sha256Hex(input.body),
+          now
+        });
+      }
       const saved = await store.noteSave(saveInputFor(note, input.body, note, derived));
       // Recién creada, nadie más la conoce: `redirected` aquí sería un fallo del motor,
       // no un conflicto. Se devuelve igual el id donde quedó el texto.
       const id = saved.outcome === 'redirected' ? saved.redirectedTo : note.id;
       const row = await store.noteRead(id);
-      return { id, title: row?.title ?? '', folderId: row?.folderId ?? note.folderId };
+      const created = { id, title: row?.title ?? '', folderId: row?.folderId ?? note.folderId };
+      if (operationId !== undefined) store.operations.finish(operationId, created);
+      return created;
     });
-    this.written();
+    // Un reintento servido por el registro no creó nada: ni ronda que pedir.
+    if (result.replayed !== true) this.written();
     return result;
   }
 

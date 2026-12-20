@@ -926,6 +926,22 @@ function asGateNotes(value: unknown): string[] {
   return ids;
 }
 
+/**
+ * Un escritor de una versión anterior ignora `operationId` sin decirlo: el texto o la nota
+ * se guardó, pero un reintento lo duplicaría. El escritor actual lo devuelve; si no vuelve,
+ * queda en el log (sin texto ni id de nota) y la respuesta es la suya.
+ */
+function warnIfOperationIdIgnored(
+  op: 'appendToNote' | 'createNote',
+  operationId: string | undefined,
+  value: unknown
+): void {
+  if (operationId === undefined) return;
+  if (!isRecord(value) || value.operationId !== operationId) {
+    logEvent({ event: 'forward.operation_id_ignored', op });
+  }
+}
+
 function asCreateResult(value: unknown): CreateNoteResult {
   if (
     isRecord(value) &&
@@ -933,7 +949,8 @@ function asCreateResult(value: unknown): CreateNoteResult {
     typeof value.title === 'string' &&
     typeof value.folderId === 'string'
   ) {
-    return { id: value.id, title: value.title, folderId: value.folderId };
+    const created = { id: value.id, title: value.title, folderId: value.folderId };
+    return value.replayed === true ? { ...created, replayed: true } : created;
   }
   throw new Error('writer_protocol');
 }
@@ -1060,8 +1077,17 @@ export function buildRoutedWriteContext(
     createNote: (input: CreateNoteInput) =>
       routed(
         'createNote',
-        { body: input.body, folderId: input.folderId ?? null, privacy: input.privacy },
-        asCreateResult,
+        {
+          body: input.body,
+          folderId: input.folderId ?? null,
+          // Como en `appendToNote`: con él, el reintento tras un corte no crea otra nota.
+          ...(input.operationId !== undefined ? { operationId: input.operationId } : {}),
+          privacy: input.privacy
+        },
+        (value) => {
+          warnIfOperationIdIgnored('createNote', input.operationId, value);
+          return asCreateResult(value);
+        },
         () => local.createNote(input)
       ),
     appendToNote: (input: AppendToNoteInput) =>
@@ -1082,15 +1108,7 @@ export function buildRoutedWriteContext(
         },
         (value) => {
           const result = asAppendResult(value, input.id);
-          // Un escritor de una versión anterior ignora `operationId` sin decirlo: el texto
-          // se guardó, pero un reintento lo duplicaría. El escritor actual lo devuelve; si
-          // no vuelve, queda en el log (sin texto ni id de nota) y la respuesta es la suya.
-          if (
-            input.operationId !== undefined &&
-            (!isRecord(value) || value.operationId !== input.operationId)
-          ) {
-            logEvent({ event: 'forward.operation_id_ignored', op: 'appendToNote' });
-          }
+          warnIfOperationIdIgnored('appendToNote', input.operationId, value);
           return result;
         },
         () => local.appendToNote(input)
@@ -1513,7 +1531,10 @@ export function writerSocketHandlers(
     ...workdir,
     ...replace,
     ...files,
-    createNote: (input) => local.createNote(input),
+    createNote: async (input) => {
+      const result = await local.createNote(input);
+      return input.operationId === undefined ? result : { ...result, operationId: input.operationId };
+    },
     // Devuelve el `operationId` que atendió: así el lector sabe que este escritor lo
     // entiende (uno anterior lo ignoraría sin decirlo).
     appendToNote: async (input) => {

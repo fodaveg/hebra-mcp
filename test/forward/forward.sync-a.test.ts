@@ -104,6 +104,20 @@ describe('escritor y lector en proceso, con sync sobre el relé en memoria', () 
     expect(stderrText()).not.toContain('forward.operation_id_ignored');
   });
 
+  it('hebra_create_note con operationId desde un lector: el reintento no crea otra nota (MCP-01)', async () => {
+    const { writer, client } = await pair();
+    const args = { body: '# Creada una vez\n\ntexto', operationId: 'op-fwd-create-1' };
+    const first = await call(client, 'hebra_create_note', args);
+    expect(first.isError).toBe(false);
+    const retry = await call(client, 'hebra_create_note', args);
+    expect(retry.value).toEqual({ ...first.value, replayed: true });
+    const notes = (await writer.port.notesPage(null, 200, { kind: 'all' })).items;
+    expect(notes.filter((note) => note.title === 'Creada una vez')).toHaveLength(1);
+    const reused = await call(client, 'hebra_create_note', { ...args, body: '# Otra\n' });
+    expect(reused).toEqual({ isError: true, value: { error: 'operation_id_reused' } });
+    expect(stderrText()).not.toContain('forward.operation_id_ignored');
+  });
+
   it('hebra_append_to_note con operationId: la copia de conflicto de la ronda queda anotada para el reintento', async () => {
     const { relay, writer, client } = await pair();
     const app = await appDevice(relay);

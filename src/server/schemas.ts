@@ -261,7 +261,11 @@ export const listFoldersInputShape = {
 export const createNoteInputShape = {
   body: z.string(),
   folder: z.string().optional()
-    .describe('Ruta de carpeta, como `path` de hebra_list_folders.')
+    .describe('Ruta de carpeta, como `path` de hebra_list_folders.'),
+  operationId: z
+    .string()
+    .optional()
+    .describe('Opcional: id único de esta creación (un UUID). Reintentar con el mismo (p. ej. tras busy_other_instance o una respuesta perdida) no crea otra nota (durante 24 h) y devuelve la primera con `replayed: true`.')
 };
 
 /** Sin `.max()`: el límite de `text` y el de `operationId` los aplica `append-to-note.ts`. */

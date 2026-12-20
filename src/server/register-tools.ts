@@ -867,7 +867,7 @@ export function registerTools(
     {
       title: 'Crear una nota',
       description:
-        'Crea una nota nueva en la biblioteca de Hebra (el título es el `title:` del frontmatter si lo hay y, si no, el primer H1 del cuerpo), en una carpeta existente o en la raíz.',
+        'Crea una nota nueva en la biblioteca de Hebra (el título es el `title:` del frontmatter si lo hay y, si no, el primer H1 del cuerpo), en una carpeta existente o en la raíz. Con un `operationId` nuevo por creación, reintentar con el mismo (p. ej. tras busy_other_instance o una respuesta perdida) no crea otra nota: devuelve la primera con `replayed: true` (durante 24 h). Sin él, si una respuesta se pierde, busca la nota antes de crearla de nuevo.',
       inputSchema: scoped(createNoteInputShape),
       annotations: WRITE_NON_IDEMPOTENT
     },
