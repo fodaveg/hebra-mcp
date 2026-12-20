@@ -391,9 +391,10 @@ Mover a un ID del JDex (D19, 19 oct 2026; `src/store/jd-move.ts`, `src/store/jd-
   guarda 7 días (`JD_MOVE_UNDO_RETENTION_MS`) y no cuenta para el tope de 50 sin aplicar. Un
   plan aplicado solo se repite con el MISMO `operationId` (lo sirve el registro; el registro se
   abre en `started` tras mover y ANTES de marcar el plan; un reintento que lo encuentra en
-  `started` NO vuelve a llamar al motor (podría mover otra vez algo que se deshizo después): marca
-  el plan si faltaba, cierra el registro y responde lo movido como `alreadyDone` (`alreadyRestored`
-  al deshacer), sin `created`/`existing`/`moved`/`restored`, que se perdieron con el proceso, MCR-04); con otro, también tras
+  `started` NO vuelve a llamar al motor en un `apply` (podría mover otra vez algo que se deshizo
+  después): marca el plan si faltaba, cierra el registro y responde lo movido como `alreadyDone`,
+  sin `created`/`existing`/`moved`, que se perdieron con el proceso. Un `undo` en `started` SÍ repite
+  el motor, que es idempotente y vuelve a saltar lo movido después (`not_where_left`), MCR-04); con otro, también tras
   deshacerlo, `plan_expired`. `hiddenOperationTarget` y la puerta final conocen
   las carpetas, así que el `operationId` de un movimiento de carpeta reutilizado en otra
   escritura da `operation_id_reused`, como el de una nota o un fichero.
