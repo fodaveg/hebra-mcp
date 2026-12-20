@@ -2,9 +2,13 @@
  * El cerrojo de la carpeta de trabajo (MCR-05): nace completo, un obsoleto se retira sin
  * llevarse el de otro proceso, y uno vivo no se toca.
  */
-import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { execFile } from 'node:child_process';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { build } from 'esbuild';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { tryAcquireLockFile } from '../../src/workdir/lock-file';
 import { removeTempDirs, tempDir } from './helpers';
 
@@ -50,9 +54,12 @@ describe('cerrojo de la carpeta de trabajo', () => {
     expect(readFileSync(path, 'utf8')).toBe(theirs);
   });
 
-  it('un cerrojo ilegible se trata como obsoleto', () => {
+  it('un cerrojo ilegible reciente es de alguien que lo escribe; pasado el margen, obsoleto', () => {
     const path = join(tempDir(), 'cerrojo');
     writeFileSync(path, '');
+    expect(tryAcquireLockFile(path, content(1, 'mio'), alive)).toEqual({ kind: 'busy', pid: null });
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(path, old, old);
     const outcome = tryAcquireLockFile(path, content(1, 'mio'), alive);
     expect(outcome.kind).toBe('taken');
     if (outcome.kind === 'taken') outcome.release();
@@ -67,8 +74,58 @@ describe('cerrojo de la carpeta de trabajo', () => {
       writeFileSync(path, live);
       return pid === 7;
     };
-    expect(tryAcquireLockFile(path, content(1, 'mio'), swapped)).toEqual({ kind: 'contended' });
+    expect(tryAcquireLockFile(path, content(1, 'mio'), swapped)).toEqual({ kind: 'busy', pid: 7 });
     expect(readFileSync(path, 'utf8')).toBe(live);
     expect(readdirSync(join(path, '..'))).toEqual(['cerrojo']);
   });
+
+  it('si al apartar el obsoleto ya no está, reintenta sin apartar nada', () => {
+    const path = join(tempDir(), 'cerrojo');
+    writeFileSync(path, content(99, 'viejo'));
+    // Otro proceso lo retira justo después de leerlo.
+    const gone = (): boolean => {
+      rmSync(path, { force: true });
+      return false;
+    };
+    const outcome = tryAcquireLockFile(path, content(1, 'mio'), gone);
+    expect(outcome.kind).toBe('taken');
+    if (outcome.kind === 'taken') outcome.release();
+  });
+});
+
+describe('cerrojo con dos procesos reales', () => {
+  const root = fileURLToPath(new URL('../..', import.meta.url));
+  const bundleDir = join(root, 'node_modules', '.cache', 'hebra-mcp-test');
+  const childPath = join(bundleDir, `workdir-lock-child-${process.pid}.mjs`);
+  const run = promisify(execFile);
+
+  beforeAll(async () => {
+    mkdirSync(bundleDir, { recursive: true });
+    await build({
+      entryPoints: [join(root, 'test', 'fixtures', 'workdir-lock-child.ts')],
+      outfile: childPath,
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      target: 'node24',
+      packages: 'external',
+      tsconfig: join(root, 'tsconfig.json'),
+      logLevel: 'silent'
+    });
+  });
+  afterAll(() => rmSync(childPath, { force: true }));
+  afterEach(removeTempDirs);
+
+  it('con un cerrojo obsoleto, solo uno de dos procesos simultáneos lo toma (varias veces)', async () => {
+    for (let round = 0; round < 4; round += 1) {
+      const path = join(tempDir(), 'cerrojo');
+      // De un proceso que ya no existe.
+      writeFileSync(path, JSON.stringify({ pid: 2_147_000_000, token: 'viejo', en: 'antes' }));
+      const startAt = String(Date.now() + 300);
+      const outputs = await Promise.all(
+        [0, 1].map(async () => (await run(process.execPath, [childPath, path, startAt])).stdout.trim())
+      );
+      expect(outputs.filter((line) => line.startsWith('tomado')), outputs.join(' | ')).toHaveLength(1);
+    }
+  }, 30_000);
 });

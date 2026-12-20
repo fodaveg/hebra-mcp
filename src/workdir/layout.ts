@@ -39,7 +39,7 @@ import {
   writeFileSync
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import { readIfExists } from './fs-read';
+import { readIfExists } from '../lock/exclusive-file';
 import { tryAcquireLockFile } from './lock-file';
 import { pathKey } from './names';
 
@@ -242,9 +242,8 @@ export class Workdir {
     const outcome = tryAcquireLockFile(this.lockPath, content);
     if (outcome.kind === 'taken') return outcome.release;
     if (outcome.kind === 'busy') {
-      throw new WorkdirError(
-        `otra orden está usando esta carpeta de trabajo (proceso ${outcome.pid}): espera a que termine y repite`
-      );
+      const who = outcome.pid === null ? 'otro proceso' : `proceso ${outcome.pid}`;
+      throw new WorkdirError(`otra orden está usando esta carpeta de trabajo (${who}): espera a que termine y repite`);
     }
     throw new WorkdirError('no se pudo tomar el cerrojo de la carpeta de trabajo: repite la orden');
   }
