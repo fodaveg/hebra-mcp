@@ -115,7 +115,7 @@ export function retireObsolete(path: string, observed: string, link: LinkFile = 
     throw error;
   }
   const taken = readIfExists(aside);
-  if (taken !== observed) restoreAside(path, aside, taken ?? '', link);
+  if (taken !== null && taken !== observed) restoreAside(path, aside, taken, link);
   try {
     unlinkSync(aside);
   } catch {
