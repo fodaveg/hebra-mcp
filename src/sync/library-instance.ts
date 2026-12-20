@@ -688,7 +688,13 @@ export class LibraryInstance implements NoteWriteTarget {
     return () => this.conflictListeners.delete(listener);
   }
 
-  /** Rechaza con `busy_other_instance` si esta instancia no es el escritor. */
+  /**
+   * Rechaza con `busy_other_instance` si esta instancia no es el escritor. NO anota la biblioteca
+   * en la lista durable antes del turno (MCR-02): `writeExclusive` también lo usan lecturas con
+   * guardia, vistas previas, el mantenimiento al abrir y el cierre, y anotar ahí rompe el
+   * contrato «sin escribir no se anota» (`forward.office-source`, `pending-sweep`,
+   * `pending-uploads`). La anotación va en `afterWrite` y, al abrir, en `markIfUploadsPending`.
+   */
   writeExclusive<T>(operation: (store: NoteWriteStore) => Promise<T>): Promise<T> {
     if (this.closed) return Promise.reject(busyOtherInstance());
     return this.current.writeExclusive(operation);

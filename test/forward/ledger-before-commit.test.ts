@@ -56,13 +56,13 @@ describe('lista durable de subidas pendientes (MCR-02)', () => {
     expect(recorded).toEqual([]);
   });
 
-  it('una escritura anota una sola vez, y si la lista falla la siguiente lo repite', async () => {
+  it('si la lista falla, la escritura siguiente repite la anotación y después no vuelve a anotar', async () => {
     const { ledger, recorded } = recordingLedger(true);
     const writer = await open(tempDataDir(), { uploadLedger: ledger });
     await writer.createNote({ body: '# Una\n', privacy: OPEN });
     await writer.createNote({ body: '# Dos\n', privacy: OPEN });
     await writer.createNote({ body: '# Tres\n', privacy: OPEN });
-    // El primer intento falló; `afterWrite` lo repite y, anotada, no vuelve a hacerlo.
+    // El primer intento falló (la primera escritura); la segunda lo repite y, anotada, la tercera no.
     expect(recorded).toEqual(['retry', 'retry']);
   });
 });
