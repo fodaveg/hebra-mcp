@@ -9,8 +9,13 @@
  * - Retirar un obsoleto (`retireObsolete`): se aparta con `rename` (atómico) y se comprueba que
  *   lo apartado es lo que se juzgó obsoleto. Si ya no está, no hay nada que apartar y el
  *   llamador reintenta. Si es otra cosa (otro proceso lo tomó entre la lectura y el `rename`),
- *   se devuelve con `link`, que no pisa un fichero nuevo; donde no hay enlaces duros o ya hay
- *   otro, el dueño lo notará en su siguiente comprobación y dejará de escribir.
+ *   se devuelve con `createExclusive` (`wx`: no pisa un fichero nuevo y funciona en exFAT).
+ *   Hueco conocido con tres procesos: si un tercero crea el cerrojo entre nuestro `rename` y la
+ *   devolución, la devolución no se hace y el dueño al que se le llevó el suyo deja dos dueños
+ *   hasta su siguiente comprobación (`WriterLock.verify`), que lo detecta y deja de escribir; el
+ *   cerrojo de la carpeta de trabajo no comprueba, y el segundo `checkout`/`apply` convive con él
+ *   hasta que termine. Es una ventana de microsegundos que exige un obsoleto, un dueño nuevo y un
+ *   tercero a la vez.
  * - PID reutilizado: `process.kill(pid, 0)` no distingue al poseedor muerto de otro proceso que
  *   heredó su PID; el bloqueo parece vivo hasta que ese proceso termine.
  */
@@ -18,7 +23,6 @@ import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   fsyncSync,
-  linkSync,
   openSync,
   readFileSync,
   renameSync,
@@ -88,13 +92,10 @@ export function retireObsolete(path: string, observed: string): void {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; // otro lo retiró
     throw error;
   }
-  if (readIfExists(aside) !== observed) {
-    try {
-      linkSync(aside, path);
-    } catch {
-      // Ver la cabecera.
-    }
-  }
+  const taken = readIfExists(aside);
+  // Se devuelve con `createExclusive` (`wx`), no con `link`: en exFAT `link` falla sin ruido y
+  // dejaría el fichero sin dueño visible. Si otro lo creó entre medias, no se pisa.
+  if (taken !== null && taken !== observed) createExclusive(path, taken);
   try {
     unlinkSync(aside);
   } catch {

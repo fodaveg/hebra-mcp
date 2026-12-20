@@ -231,7 +231,7 @@ export class Workdir {
 
   /**
    * Cerrojo de la carpeta de trabajo (`.hebra-d/cerrojo`): `checkout`, `apply` y `undo`
-   * escriben en ella y no pueden ir a la vez. Nace completo y en exclusiva, con el PID; uno
+   * escriben en ella y no pueden ir a la vez. Se crea en exclusiva (`wx`), con el PID; uno
    * de un proceso que ya no vive se retira sin llevarse el de otro (`./lock-file.ts`).
    * Devuelve con qué soltarlo (también se suelta al salir el proceso).
    */

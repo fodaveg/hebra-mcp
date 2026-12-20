@@ -1,12 +1,11 @@
 /**
- * El cerrojo de la carpeta de trabajo (MCR-05): nace completo, un obsoleto se retira sin
- * llevarse el de otro proceso, y uno vivo no se toca.
+ * El cerrojo de la carpeta de trabajo (MCR-05): se crea en exclusiva con `wx`, un obsoleto se
+ * retira sin llevarse el de otro proceso, y uno vivo no se toca.
  */
-import { execFile } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { tryAcquireLockFile } from '../../src/workdir/lock-file';
@@ -97,7 +96,6 @@ describe('cerrojo con dos procesos reales', () => {
   const root = fileURLToPath(new URL('../..', import.meta.url));
   const bundleDir = join(root, 'node_modules', '.cache', 'hebra-mcp-test');
   const childPath = join(bundleDir, `workdir-lock-child-${process.pid}.mjs`);
-  const run = promisify(execFile);
 
   beforeAll(async () => {
     mkdirSync(bundleDir, { recursive: true });
@@ -116,16 +114,26 @@ describe('cerrojo con dos procesos reales', () => {
   afterAll(() => rmSync(childPath, { force: true }));
   afterEach(removeTempDirs);
 
+  /** Lanza el hijo y espera su primera línea; su stdin queda abierto (mantiene el cerrojo). */
+  function launch(path: string, startAt: string): Promise<{ line: string; child: ChildProcess }> {
+    const child = spawn(process.execPath, [childPath, path, startAt], { stdio: ['pipe', 'pipe', 'inherit'] });
+    return new Promise((resolveLine, reject) => {
+      child.once('error', reject);
+      child.stdout!.once('data', (data: Buffer) => resolveLine({ line: data.toString().trim(), child }));
+    });
+  }
+
   it('con un cerrojo obsoleto, solo uno de dos procesos simultáneos lo toma (varias veces)', async () => {
     for (let round = 0; round < 4; round += 1) {
       const path = join(tempDir(), 'cerrojo');
       // De un proceso que ya no existe.
       writeFileSync(path, JSON.stringify({ pid: 2_147_000_000, token: 'viejo', en: 'antes' }));
       const startAt = String(Date.now() + 300);
-      const outputs = await Promise.all(
-        [0, 1].map(async () => (await run(process.execPath, [childPath, path, startAt])).stdout.trim())
-      );
-      expect(outputs.filter((line) => line.startsWith('tomado')), outputs.join(' | ')).toHaveLength(1);
+      const runs = await Promise.all([launch(path, startAt), launch(path, startAt)]);
+      const lines = runs.map(({ line }) => line);
+      expect(lines.filter((line) => line.startsWith('tomado')), lines.join(' | ')).toHaveLength(1);
+      // Ya leídas las dos salidas: se cierra el stdin y el ganador suelta.
+      for (const { child } of runs) child.stdin!.end();
     }
   }, 30_000);
 });
