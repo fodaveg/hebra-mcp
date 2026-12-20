@@ -840,13 +840,12 @@ async function resumeCreate(
   );
   if (!previous) return null;
   const note = await store.noteRead(previous.noteId);
-  if (previous.state === 'started' && note && note.trashedAt === null && note.body === '') {
-    return { kind: 'fill', note };
-  }
   if (!note || note.trashedAt !== null) throw new LibraryError('note_not_found');
+  // También para rellenar: no se escribe en una nota que ya está oculta.
   if (privacyInTurnFor(store, input.privacy, [note.id]).isHiddenNote(note.id)) {
     throw writeRejected('not_found');
   }
+  if (previous.state === 'started' && note.body === '') return { kind: 'fill', note };
   const created = { id: note.id, title: note.title, folderId: note.folderId };
   if (previous.state === 'started') store.operations.finish(claim.operationId, created);
   return { kind: 'replay', result: { ...created, replayed: true } };

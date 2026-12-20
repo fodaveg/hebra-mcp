@@ -251,4 +251,17 @@ describe('hebra_create_note: el proceso muere a mitad y se reintenta (MCP-01)', 
     expect(await noteCount(test)).toBe(before + 1);
     expect((await test.ctx.port.noteRead(created!.id))?.body).toBe(changed);
   });
+
+  it('muere entre begin y noteSave y su carpeta pasa a privada: el reintento es not_found y no escribe en la vacía', async () => {
+    test = await buildTestContext();
+    const folderId = test.ctx.privacy.folderIdForPath('Proyectos/Lumbre')!;
+    const input = { body: '# Oculta luego\nTexto.\n', folderId, operationId: 'op-muerte-3', privacy: test.ctx.privacyConfig };
+    await expect(dyingWriter(test.ctx.port as NodeLibraryPort, 'noteSave').createNote(input)).rejects.toBe(DEATH);
+    const empty = (await test.ctx.port.notesPage(null, 200, { kind: 'all' })).items.find((n) => n.title === '');
+    expect(empty).toBeDefined();
+
+    const hidden = { ...test.ctx.privacyConfig, privateFolders: [...test.ctx.privacyConfig.privateFolders, ['proyectos', 'lumbre']] };
+    await expect(test.ctx.write!.createNote({ ...input, privacy: hidden })).rejects.toMatchObject({ code: 'not_found' });
+    expect((await test.ctx.port.noteRead(empty!.id))?.body).toBe('');
+  });
 });
