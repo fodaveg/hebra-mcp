@@ -2955,6 +2955,7 @@ de su límite por defecto).
 |---|---|
 | `pending_sweep.round` | Una pasada del barrido que hizo algo; lleva los recuentos (`uploaded`, `kept`, `dropped`, `skipped`, retiradas y diarios). En reposo no sale nada |
 | `pending_sweep.element` | Un elemento del barrido falló, con `code` |
+| `pending_sweep.dropped` | El barrido olvidó las subidas pendientes de una biblioteca (MCR-03), con `reason` (`space_revoked`: el espacio ya no es de la persona; `account_inactive`: la cuenta se retiró) y `scope` (`personal` o `space`). Sin ids de cuenta ni de espacio. Lo escrito en local no se borra: solo deja de subirse |
 | `pending_uploads.read` | `pending-uploads-v1.json` es ilegible o inválido (`result: invalid`) y se trata como vacío |
 | `pending_uploads.write` | No se pudo guardar la lista (`result: failed`); se reintenta en el barrido siguiente |
 | `sync.close_round` | La ronda final al cerrar un contexto con subidas pendientes: `result` (`skipped`, `timeout` o el de la ronda) y `pending` |

@@ -593,6 +593,11 @@ describe('barrido global', () => {
       })));
       expect(await sweep.runOnce()).toMatchObject({ dropped: 1 });
       expect(list.entries()).toEqual([]);
+      // MCR-03: el descarte deja rastro con su motivo y sin ids de cuenta ni de espacio.
+      const log = stderr.mock.calls.join('');
+      expect(log).toContain('"event":"pending_sweep.dropped","reason":"space_revoked","scope":"space"');
+      expect(log).not.toContain(SPACE);
+      expect(log).not.toContain(ACCOUNT.id);
     });
 
     it('con el relé caído, space_access_denied no olvida las subidas', async () => {
