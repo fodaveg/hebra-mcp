@@ -9,7 +9,10 @@
  * - Retirar un obsoleto (`retireObsolete`): se aparta con `rename` (atómico) y se comprueba que
  *   lo apartado es lo que se juzgó obsoleto. Si ya no está, no hay nada que apartar y el
  *   llamador reintenta. Si es otra cosa (otro proceso lo tomó entre la lectura y el `rename`),
- *   se devuelve con `createExclusive` (`wx`: no pisa un fichero nuevo y funciona en exFAT).
+ *   se devuelve con `link` (mismo inodo: no pisa un fichero nuevo y lo que su dueño aún
+ *   escriba por su descriptor aparece en la ruta) y, donde no hay enlaces duros (exFAT), con una
+ *   copia `createExclusive`, que deja el hueco de perder lo que un dueño que abrió con `wx` aún no
+ *   había escrito (queda un cerrojo vacío con el dueño vivo).
  *   Hueco conocido con tres procesos: si un tercero crea el cerrojo entre nuestro `rename` y la
  *   devolución, la devolución no se hace y el dueño al que se le llevó el suyo deja dos dueños
  *   hasta su siguiente comprobación (`WriterLock.verify`), que lo detecta y deja de escribir; el
@@ -23,6 +26,7 @@ import { randomUUID } from 'node:crypto';
 import {
   closeSync,
   fsyncSync,
+  linkSync,
   openSync,
   readFileSync,
   renameSync,
@@ -83,8 +87,26 @@ export function createExclusive(path: string, content: string): boolean {
   return true;
 }
 
+/** Enlaza `from` como `to` sin pisar nada (`link`); se inyecta para probar el camino sin enlaces. */
+export type LinkFile = (from: string, to: string) => void;
+
+/**
+ * Devuelve a `path` el fichero apartado `aside`. Con `link` (mismo inodo: lo que su dueño aún
+ * escriba por su descriptor aparece en `path`); si ya hay otro en `path` (`EEXIST`) no se hace
+ * nada. Donde no hay enlaces duros (exFAT) se crea una copia con `createExclusive`: queda el
+ * hueco de que un dueño que abrió con `wx` y aún no había escrito pierda su contenido.
+ */
+function restoreAside(path: string, aside: string, taken: string, link: LinkFile): void {
+  try {
+    link(aside, path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') return;
+    createExclusive(path, taken);
+  }
+}
+
 /** Retira el obsoleto `observed` de `path` sin llevarse uno recién creado por otro. */
-export function retireObsolete(path: string, observed: string): void {
+export function retireObsolete(path: string, observed: string, link: LinkFile = linkSync): void {
   const aside = `${path}.stale-${randomUUID()}`;
   try {
     renameSync(path, aside);
@@ -93,9 +115,7 @@ export function retireObsolete(path: string, observed: string): void {
     throw error;
   }
   const taken = readIfExists(aside);
-  // Se devuelve con `createExclusive` (`wx`), no con `link`: en exFAT `link` falla sin ruido y
-  // dejaría el fichero sin dueño visible. Si otro lo creó entre medias, no se pisa.
-  if (taken !== null && taken !== observed) createExclusive(path, taken);
+  if (taken !== observed) restoreAside(path, aside, taken ?? '', link);
   try {
     unlinkSync(aside);
   } catch {

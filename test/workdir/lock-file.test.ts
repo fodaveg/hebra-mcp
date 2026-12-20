@@ -3,11 +3,12 @@
  * retira sin llevarse el de otro proceso, y uno vivo no se toca.
  */
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { retireObsolete } from '../../src/lock/exclusive-file';
 import { tryAcquireLockFile } from '../../src/workdir/lock-file';
 import { removeTempDirs, tempDir } from './helpers';
 
@@ -89,6 +90,43 @@ describe('cerrojo de la carpeta de trabajo', () => {
     const outcome = tryAcquireLockFile(path, content(1, 'mio'), gone);
     expect(outcome.kind).toBe('taken');
     if (outcome.kind === 'taken') outcome.release();
+  });
+});
+
+describe('retireObsolete devuelve el cerrojo ajeno', () => {
+  afterEach(removeTempDirs);
+
+  it('con link: un dueño que abrió con wx y aún no escribió no pierde lo que escriba después', () => {
+    const path = join(tempDir(), 'cerrojo');
+    const fd = openSync(path, 'wx', 0o600); // P1: creado, aún vacío
+    retireObsolete(path, content(99, 'viejo')); // P2 lo apartó creyéndolo obsoleto
+    writeSync(fd, content(7, 'p1'));
+    closeSync(fd);
+    expect(readFileSync(path, 'utf8')).toBe(content(7, 'p1'));
+    expect(readdirSync(join(path, '..'))).toEqual(['cerrojo']);
+  });
+
+  it('sin enlaces duros (ENOTSUP): devuelve una copia exclusiva; con EEXIST no pisa nada', () => {
+    const path = join(tempDir(), 'cerrojo');
+    writeFileSync(path, content(7, 'vivo'));
+    const noLink = (): never => {
+      throw Object.assign(new Error('sin enlaces'), { code: 'ENOTSUP' });
+    };
+    retireObsolete(path, content(99, 'viejo'), noLink);
+    expect(readFileSync(path, 'utf8')).toBe(content(7, 'vivo'));
+    expect(readdirSync(join(path, '..'))).toEqual(['cerrojo']);
+
+    const other = join(tempDir(), 'cerrojo');
+    writeFileSync(other, content(8, 'otro'));
+    const taken = content(7, 'vivo');
+    const link = (from: string): void => {
+      // Un tercero creó el suyo entre medias.
+      writeFileSync(other, content(9, 'tercero'));
+      throw Object.assign(new Error('existe'), { code: 'EEXIST', from });
+    };
+    writeFileSync(other, taken);
+    retireObsolete(other, content(99, 'viejo'), link);
+    expect(readFileSync(other, 'utf8')).toBe(content(9, 'tercero'));
   });
 });
 

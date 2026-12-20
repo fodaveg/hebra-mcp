@@ -13,8 +13,8 @@
  * - Recuperar un huérfano sin carreras: dos instancias pueden ver a la vez el mismo PID
  *   muerto. Cada una RENOMBRA el fichero a un nombre propio (atómico) y comprueba que lo
  *   que se llevó es exactamente el huérfano que leyó (mismo `nonce`). Si se llevó un
- *   bloqueo recién creado por otra, lo devuelve con `link` (atómico, no pisa uno nuevo)
- *   y no lo toma. Además, el poseedor revisa en cada comprobación (`verify`) que el
+ *   bloqueo recién creado por otra, lo devuelve con `link` (atómico, no pisa uno nuevo) y con
+ *   copia exclusiva donde no lo haya (`./exclusive-file.ts`), y no lo toma. Además, el poseedor revisa en cada comprobación (`verify`) que el
  *   fichero sigue siendo el suyo, y si no, deja de escribir.
  * - Soltarlo: al cerrar, en `exit` y en `SIGINT`/`SIGTERM`/`SIGHUP`, borrando el fichero
  *   solo si sigue siendo el suyo (mismo `nonce`). Si el proceso declaró su propio apagado
