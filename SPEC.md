@@ -2330,6 +2330,12 @@ Diseño del 26 sep 2026 medido sobre hebra-mcp `5290cd1`, lumbre-mcp `186baec` y
   una introspección de `/mcp` que solo discrepa en la fecha da 503 y no corta la familia.
   Si la escritura falla después de renovar, la familia queda con la fecha vieja y la
   introspección siguiente la corta (cerrado ante la duda).
+  **Respuesta perdida de una renovación (MCP-02, 20 dic 2026, no se reentrega).** Si la respuesta
+  de una renovación se pierde, el reintento con el refresh viejo da `invalid_grant` dentro de los
+  30 s (sin revocar) y, pasados, revoca la familia: hay que volver a autorizar. No se reentrega el
+  par emitido porque debilita la detección de robo (un refresh robado presentado antes que el
+  legítimo dejaría de detectarse, y después recibiría el par vigente). El fallo original no se
+  reprodujo con un cliente real. La decisión de cambiarlo es de David.
 - El origen de Lumbre es `LUMBRE_APP_ORIGIN` (H36; por defecto `https://app.lumbre.pro`),
   validado como `HEBRA_MCP_PUBLIC_URL`: destino del backchannel y único origen admitido en
   la URL de consentimiento que devuelve `/requests`. Otro origen da 503 sin redirigir.
