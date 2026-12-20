@@ -338,7 +338,7 @@ Un ID nuevo del JDex (D18, 19 oct 2026; `src/store/jd-new-id.ts`, `src/store/jd-
   `library.sqlite` (nace en 0600, creada con `open(…, 'wx', 0o600)`; no viaja por sync; `unpair` la borra con el directorio de datos): en
   la misma base, la escritura del plan subía `data_version` de la biblioteca, que es parte de
   la época de privacidad de la puerta final (§6.3), y una simulación pedida desde un lector
-  se repetía hasta responder el estado fresco. Valen una hora (`plan_expired`), se borran a
+  se repetía hasta agotar los intentos y responder `busy_retry`. Valen una hora (`plan_expired`), se borran a
   las 24 h y caben 50 (al pasar, cae el más antiguo); un plan es de una biblioteca y de la
   configuración de privados con que se simuló (`privacyFingerprint`; con otra,
   `plan_not_found`). La puerta borra el de una simulación que descarta.
@@ -390,8 +390,10 @@ Mover a un ID del JDex (D19, 19 oct 2026; `src/store/jd-move.ts`, `src/store/jd-
   `replayed` si lo que nombra sigue visible. Aplicar marca el plan como aplicado; desde ahí se
   guarda 7 días (`JD_MOVE_UNDO_RETENTION_MS`) y no cuenta para el tope de 50 sin aplicar. Un
   plan aplicado solo se repite con el MISMO `operationId` (lo sirve el registro; el registro se
-  abre en `started` tras mover y ANTES de marcar el plan, así que un proceso que muera entre una
-  cosa y otra se completa con el mismo id sin mover dos veces, MCR-04); con otro, también tras
+  abre en `started` tras mover y ANTES de marcar el plan; un reintento que lo encuentra en
+  `started` NO vuelve a llamar al motor (podría mover otra vez algo que se deshizo después): marca
+  el plan si faltaba, cierra el registro y responde lo movido como `alreadyDone` (`alreadyRestored`
+  al deshacer), sin `created`/`existing`/`moved`/`restored`, que se perdieron con el proceso, MCR-04); con otro, también tras
   deshacerlo, `plan_expired`. `hiddenOperationTarget` y la puerta final conocen
   las carpetas, así que el `operationId` de un movimiento de carpeta reutilizado en otra
   escritura da `operation_id_reused`, como el de una nota o un fichero.
@@ -1288,9 +1290,13 @@ El dispositivo acumula tres secretos:
   5. Si algo no se cumple en una LECTURA, no se poda la respuesta (podar dejaba huecos en
      cursores, recuentos y resoluciones calculados con ello): se REPITE la llamada entera, también
      si dio un error, con un filtro y una época nuevos, hasta 3 veces (`GATE_ATTEMPTS`). Si la
-     tercera tampoco pasa, sale `busy_retry` (MCR-01, 20 dic 2026): un error reintentable, sin
-     campos y el MISMO para toda herramienta, entrada y estado (una nota visible, una oculta, una
-     inexistente), así que no dice nada de lo oculto; nunca lo que se leyó. Antes salía un estado
+     tercera tampoco pasa, sale `busy_retry` (MCR-01, 20 dic 2026) si ese último intento falló
+     porque la época o la configuración CAMBIARON durante la llamada: un error reintentable, con
+     `retryAfterSeconds` constante (2) como único campo y el MISMO para toda herramienta, entrada y
+     estado (una nota visible, una oculta, una inexistente), así que no dice nada de lo oculto;
+     nunca lo que se leyó. Si el último intento falló SIN cambio de época ni de configuración, lo
+     que la respuesta nombra no se ve de forma estable y sale `not_found`: `busy_retry` nunca es un
+     error fijo ligado a algo oculto. Antes salía un estado
      fresco (lista vacía, plan vacío o `not_found`), indistinguible del final real de una lista:
      un agente podía concluir que una nota no existía y crearla duplicada. Lo único que revela
      `busy_retry` es que la biblioteca cambió tres veces seguidas durante la llamada, algo que el
@@ -1832,8 +1838,8 @@ El dispositivo acumula tres secretos:
     hace casar por ningún camino (lo quita la herramienta).
   - **La puerta final** juzga todas las visibles (de ellas sale el orden, los recuentos y si hay
     cursor) y, con su sello, cada nota devuelta y su carpeta; si algo cambia a mitad, repite la llamada
-    (`hebra_query_properties`, `notes: []`; `hebra_list_properties`, `keys: []` o `values: []`, en el
-    estado fresco).
+    y, agotados los intentos, responde `busy_retry` o `not_found` (§6.3, punto 5), nunca una
+    lista o un recuento vacíos.
 - **Cerrado ante la duda**: si una carpeta de `privateFolders` no existe (renombrada o borrada), el
   servidor responde a toda herramienta con `privacy_config_unresolved` hasta que se corrija la
   configuración. Lo mismo si `config.json` cambió con el proceso en marcha y ya no se puede leer o
@@ -2149,7 +2155,10 @@ Comando `hebra-mcp pair`, interactivo en terminal:
     ejecutarla antes de morir: el lector no la repite (duplicaría el texto). Intenta el relevo para
     la siguiente y responde `busy_other_instance`. Una edición se puede reintentar con el mismo
     `operationId` sin duplicar (§5), y un `hebra_append_to_note` también si lleva `operationId`
-    (10 oct 2026), igual que `hebra_create_note` (MCP-01, 20 dic 2026): el registro vive en la SQLite compartida, así que lo sirve el escritor que lo
+    (10 oct 2026), igual que `hebra_create_note` (MCP-01, 20 dic 2026; con el registro en `started`, si
+    la nota tiene cuerpo es la creada aunque cambiara después, y si está vacía se guarda en ella en
+    vez de crear otra; solo el corte entre `noteCreate` y abrir el registro no deja rastro: el
+    reintento crea otra nota y la vacía queda huérfana, límite aceptado): el registro vive en la SQLite compartida, así que lo sirve el escritor que lo
     guardó o el que tomó el relevo. La respuesta de `appendToNote` devuelve el `operationId`
     que atendió; si el lector lo mandó y no vuelve (un escritor de una versión anterior, que lo
     ignora), registra `forward.operation_id_ignored` (sin texto ni id de nota) y responde lo
@@ -3366,9 +3375,12 @@ de Hebra (`docs/sondas/opcion-d-contrato.md`, en `59b5d403`) y de la aceptación
   con `..`, dentro de `.hebra-d` o sin `.md` es «base dañada»: ni se lee ni se escribe fuera de la
   carpeta (`safeRuta`, `src/workdir/layout.ts`).
 - `cerrojo`: `checkout`, `apply` y `undo` lo crean con su PID y lo quitan al acabar. Nace completo
-  y en exclusiva (se escribe en un temporal y se enlaza: nunca se lee vacío). Uno de un proceso
-  muerto se aparta con `rename` y solo se borra si es el que se juzgó obsoleto; si otro proceso lo
-  cambió entre medias se devuelve a su sitio y la orden responde «repite la orden» (MCR-05).
+  y en exclusiva con `open(…, 'wx')`, que funciona también en exFAT (la pieza común con
+  `writer.lock` es `src/lock/exclusive-file.ts`). Un fichero ilegible o vacío es de quien lo está
+  escribiendo hasta pasados 10 s. Uno de un proceso muerto se aparta con `rename` y solo se borra
+  si es el que se juzgó obsoleto; si ya no está, se reintenta sin apartar nada, y si otro proceso
+  lo cambió entre medias se devuelve a su sitio y la orden responde «repite la orden» (MCR-05). Un
+  PID reutilizado por otro proceso hace que el cerrojo parezca vivo hasta que este termine.
   Una segunda orden sobre la misma carpeta sale con 2 y lo dice; uno de un proceso muerto se
   retira. `status`, `diff` y `apply --simular` no lo toman (no escriben).
 - Las bases no terminan en `.md` (un `**/*.md` no las toca) y se comprueban contra su `sha`: una

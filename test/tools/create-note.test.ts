@@ -2,7 +2,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { afterEach, describe, expect, it } from 'vitest';
 import { buildTestContext, openBusyWriteContext, type TestContext } from '../fixtures/test-context';
 import { runCreateNote } from '../../src/server/tools/create-note';
-import { NOTE_BODY_MAX_BYTES } from '../../src/store/writes';
+import { NOTE_BODY_MAX_BYTES, NoteWriter, type NoteWriteStore } from '../../src/store/writes';
+import type { NodeLibraryPort } from '../../src/store/node-port';
 
 describe('hebra_create_note', () => {
   let test: TestContext | undefined;
@@ -175,5 +176,79 @@ describe('hebra_create_note con operationId', () => {
       runCreateNote(test.ctx, { body: '# Nada\n', operationId: 'o'.repeat(201) })
     ).rejects.toMatchObject({ code: 'invalid_input' });
     expect(await countByTitle(test, 'Nada')).toBe(0);
+  });
+});
+
+/**
+ * La muerte del proceso dentro del turno de `createNote` (MCP-01): un `NoteWriter` sobre el mismo
+ * puerto cuyo turno lanza en el punto indicado, como si el proceso hubiera caído ahí. El registro
+ * de operaciones y la nota que ya se escribieron quedan en el disco, que es lo que ve el reintento.
+ */
+describe('hebra_create_note: el proceso muere a mitad y se reintenta (MCP-01)', () => {
+  let test: TestContext | undefined;
+  afterEach(async () => {
+    await test?.close();
+    test = undefined;
+  });
+
+  const DEATH = new Error('el proceso murió');
+
+  /** Un escritor cuyo turno falla en `point`: antes de guardar el cuerpo, o antes de cerrar el registro. */
+  function dyingWriter(port: Pick<NodeLibraryPort, 'writeExclusive'>, point: 'noteSave' | 'finish'): NoteWriter {
+    return new NoteWriter({
+      writeExclusive: (operation) =>
+        port.writeExclusive((store: NoteWriteStore) =>
+          operation({
+            ...store,
+            ...(point === 'noteSave' ? { noteSave: () => Promise.reject(DEATH) } : {}),
+            operations: {
+              ...store.operations,
+              ...(point === 'finish'
+                ? {
+                    finish: () => {
+                      throw DEATH;
+                    }
+                  }
+                : {})
+            }
+          })
+        )
+    });
+  }
+
+  const noteCount = async (ctx: TestContext): Promise<number> =>
+    (await ctx.ctx.port.notesPage(null, 200, { kind: 'all' })).items.length;
+
+  it('muere entre begin y noteSave: el reintento guarda en la nota vacía y no deja otra', async () => {
+    test = await buildTestContext();
+    const before = await noteCount(test);
+    const input = { body: '# Cortada\nTexto.\n', operationId: 'op-muerte-1', privacy: test.ctx.privacyConfig };
+    await expect(dyingWriter(test.ctx.port as NodeLibraryPort, 'noteSave').createNote(input)).rejects.toBe(DEATH);
+    expect(await noteCount(test)).toBe(before + 1); // la vacía que dejó la muerte
+
+    const retry = await test.ctx.write!.createNote(input);
+    expect(retry.replayed).toBeUndefined();
+    expect(await noteCount(test)).toBe(before + 1);
+    expect((await test.ctx.port.noteRead(retry.id))?.body).toBe(input.body);
+    // Cerrado el registro, el siguiente reintento sale de él.
+    expect(await test.ctx.write!.createNote(input)).toEqual({ ...retry, replayed: true });
+  });
+
+  it('guardó y murió antes de finish, y la nota cambió: el reintento es la creada (replayed), sin duplicar', async () => {
+    test = await buildTestContext();
+    const before = await noteCount(test);
+    const input = { body: '# Guardada\nTexto.\n', operationId: 'op-muerte-2', privacy: test.ctx.privacyConfig };
+    await expect(dyingWriter(test.ctx.port as NodeLibraryPort, 'finish').createNote(input)).rejects.toBe(DEATH);
+    const [created] = (await test.ctx.port.notesPage(null, 200, { kind: 'all' })).items.filter(
+      (note) => note.title === 'Guardada'
+    );
+    // Otra escritura cambia la nota antes del reintento: su SHA ya no es el de la petición.
+    await test.ctx.write!.appendToNote({ id: created!.id, text: 'de después', privacy: test.ctx.privacyConfig });
+    const changed = (await test.ctx.port.noteRead(created!.id))?.body;
+
+    const retry = await test.ctx.write!.createNote(input);
+    expect(retry).toMatchObject({ id: created!.id, replayed: true });
+    expect(await noteCount(test)).toBe(before + 1);
+    expect((await test.ctx.port.noteRead(created!.id))?.body).toBe(changed);
   });
 });
