@@ -6,9 +6,10 @@
  */
 import { expect, it, vi } from 'vitest';
 import { GATE_ATTEMPTS } from '../../src/server/privacy-gate';
+import { BUSY_RETRY_AFTER_SECONDS } from '../../src/server/register-tools';
 import { auditHarness, createNote, NOT_FOUND, saveBody } from './audit-harness';
 
-const BUSY_RETRY = { error: 'busy_retry' };
+const BUSY_RETRY = { error: 'busy_retry', retryAfterSeconds: BUSY_RETRY_AFTER_SECONDS };
 
 it('una nota editada mientras se lee: se repite la llamada y sale la fila nueva', async () => {
   const h = await auditHarness(async (engine) => (await createNote(engine, null, '# Puerta\nantes\n')).id);
@@ -113,6 +114,22 @@ it('busy_retry es idéntico para una nota visible, una oculta y una que no exist
       expect(answer.isError).toBe(true);
       expect(answer.raw).toBe(JSON.stringify(BUSY_RETRY));
     }
+  } finally {
+    spy.mockRestore();
+    await h.close();
+  }
+});
+
+it('si el último intento falla SIN cambio de época ni de configuración, responde not_found y no busy_retry', async () => {
+  const h = await auditHarness(async (engine) => (await createNote(engine, null, '# Estable\nv0\n')).id);
+  const read = h.port.noteRead.bind(h.port);
+  // Una fila oculta donde la herramienta esperaba la visible: la puerta no la ve nunca, y no
+  // cambia nada en la biblioteca ni en la configuración entre intentos.
+  const spy = vi.spyOn(h.port, 'noteRead').mockImplementation(async () => read(h.library.privateTagNoteId));
+  try {
+    const response = await h.call('hebra_read_note', { id: h.extra });
+    expect(spy).toHaveBeenCalledTimes(GATE_ATTEMPTS);
+    expect(response.json).toEqual(NOT_FOUND);
   } finally {
     spy.mockRestore();
     await h.close();

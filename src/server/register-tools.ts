@@ -410,7 +410,7 @@ const GATE_POLICIES: Record<
       ? REPLACE_REPORT
       : { ...READ, discard: (outcome) => discardPlan(server, outcome) },
   // D18: simular es una lectura (se repite, y el plan descartado se borra); aplicar, una
-  // escritura. Sin intento que pase, la simulación responde `not_found`.
+  // escritura. Sin intento que pase, la simulación responde `busy_retry` (con la biblioteca cambiando) o `not_found` (sin cambio).
   hebra_jd_new_id: (input, server) =>
     input.mode === 'apply' ? WRITE : { ...READ, discard: (outcome) => discardJdPlan(server, outcome) },
   hebra_jd_audit: READ,
@@ -483,6 +483,22 @@ function noteToolError(name: string, error: ToolError): void {
   if (warning) reportServiceWarning(warning, { tool: name });
 }
 
+/** Segundos que `busy_retry` pide esperar: constante, no depende de la llamada ni de lo leído. */
+export const BUSY_RETRY_AFTER_SECONDS = 2;
+
+/**
+ * Lo que responde una lectura a la que ningún intento le pasó la puerta (MCR-01). Nunca lo que
+ * se leyó ni una respuesta vacía. Si el último intento falló porque la biblioteca o la
+ * configuración CAMBIARON durante la llamada, `busy_retry` (reintentable, constante, el mismo
+ * para toda entrada). Si falló SIN cambio de época ni de configuración, lo que la respuesta
+ * nombra sigue sin verse de forma estable: `not_found`, nunca un error fijo ligado a algo
+ * oculto (`busy_retry` repetido sería una señal de que existe).
+ */
+function exhaustedReadOutcome(last: GateVerdict | null): ToolOutcome {
+  if (last !== null && !last.epochChanged && !last.configChanged) return NOT_FOUND_OUTCOME();
+  return { ok: false, error: new ToolError('busy_retry', { retryAfterSeconds: BUSY_RETRY_AFTER_SECONDS }) };
+}
+
 /**
  * Una llamada con la puerta final (`./privacy-gate.ts`). Cada intento reconstruye el
  * `ToolContext` (filtro de privados incluido) DEL ALMACÉN: nunca el de una llamada anterior,
@@ -524,6 +540,7 @@ async function runTool(
   // local, y `hebra_status` lo dice con `lastSyncAt: null`. Una escritura no la espera.
   if (policy.kind === 'repeat') await ctx.firstRound?.();
   gateStats.calls += 1;
+  let lastVerdict: GateVerdict | null = null;
   for (let attempt = 1; attempt <= GATE_ATTEMPTS; attempt += 1) {
     let toolCtx: ToolContext;
     try {
@@ -556,6 +573,7 @@ async function runTool(
     }
     const accept = (accepted: ToolOutcome): Promise<ReturnType<typeof toOkResult>> =>
       finish(accepted, toolCtx.deferred ?? []);
+    lastVerdict = verdict;
     if (verdict.passed) return accept(outcome);
     if (policy.kind === 'filter') {
       // Una escritura no se repite. Su informe, reducido a lo que resiste el filtro nuevo; un
@@ -569,11 +587,8 @@ async function runTool(
     if (verdict.configChanged) gateStats.repeatsByConfig += 1;
     await policy.discard?.(outcome);
   }
-  // Ningún intento pasó: nunca lo que se leyó, y tampoco una respuesta vacía que se confunda con
-  // «no hay nada» (MCR-01). Un error reintentable, el mismo para toda herramienta y entrada: no
-  // dice qué cambió ni si lo oculto tiene algo que ver.
   gateStats.fresh += 1;
-  return finish({ ok: false, error: new ToolError('busy_retry') });
+  return finish(exhaustedReadOutcome(lastVerdict));
 }
 
 /** Las herramientas que cada servidor registró por la puerta final (`gated`). */

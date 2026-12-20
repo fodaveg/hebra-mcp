@@ -252,7 +252,7 @@ Tabla completa (espacios, ficheros, planes, `writer_outdated`): [errores](refere
 | `batch_invalid` / `precondition_failed` | Lote de un documento: corrige el comando de `opIndex` (sin garantía, forma mala, hoja inexistente) / alguien cambió el destino: relee y rehaz el lote con un `operationId` nuevo. |
 | `note_locked` | Bloqueada en Hebra: no se edita desde aquí; organizarla sí. |
 | `operation_id_reused` / `busy_other_instance` | `operationId` ya usado con otra petición: UUID nuevo / otro proceso tiene el escritor: reintenta una vez más tarde, mismo `operationId`. |
-| `busy_retry` | Lectura sin respuesta coherente porque la biblioteca no paró de cambiar: repite la llamada tras uno o dos segundos. No quiere decir que no exista ni que esté vacío: no crees nada por este error. |
+| `busy_retry` | Lectura sin respuesta coherente porque la biblioteca no paró de cambiar: repite la llamada tras `retryAfterSeconds` (2) segundos. No quiere decir que no exista ni que esté vacío: no crees nada por este error. |
 | `space_access_denied` / `space_unavailable` | Espacio no disponible: no pruebes otros; `hebra_list_spaces` o la personal / cupo del relé: espera `retryAfterSeconds` y reintenta una vez. |
 | `privacy_config_unresolved` | Todo cerrado hasta que el usuario corrija el `config.json` del servidor. |
 

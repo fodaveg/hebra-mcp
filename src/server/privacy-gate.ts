@@ -75,7 +75,7 @@ import type { HebraLibraryPort } from '../store/types';
 import type { ServerContext } from './context';
 import { ToolError } from './errors';
 
-/** Intentos de una llamada antes de responder el estado fresco. */
+/** Intentos de una llamada antes de responder `busy_retry` o `not_found` (MCR-01). */
 export const GATE_ATTEMPTS = 3;
 
 /** Una fila usada con su sello. Si la respuesta tomó algo de dos lecturas de la misma fila
