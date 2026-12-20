@@ -674,8 +674,10 @@ export function registerTools(
         // primera consulta fresca de esta invocación; la segunda, al aceptar en `runTool`).
         if (space !== undefined && space !== 'personal') {
           if (typeof space !== 'string' || !ctx.spaces) throw new ToolError('space_access_denied');
-          selected = await ctx.spaces.resolve(space);
+          // El rechazo de JD va ANTES de abrir el espacio: no cuesta una consulta fresca al
+          // relé ni una apertura (MCR-06) y no revela nada de él.
           if (name.startsWith('hebra_jd_')) throw new ToolError('space_not_supported');
+          selected = await ctx.spaces.resolve(space);
         }
         const result = await runTool(selected, name,
           typeof policy === 'function' ? policy(fields, selected) : policy, privacyLoad,
