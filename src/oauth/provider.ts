@@ -28,7 +28,7 @@ import { RevocationFile } from './owner';
 import { sendAgentRevokedPage, sendConsentExpiredPage, sendConsentPage, sendDeniedPage, sendFamilyRateLimitedPage, sendPairingRevokedPage, sendUnavailablePage } from './pages';
 import { SumegoError, type SumegoOidc } from './sumego';
 import type { RefreshSealer } from './sumego-refresh';
-import { familyRateKey, FamilyRateLimitedError, logoutMatches, TokenStore, type FamilyIdentity, type IssuedTokens, type LogoutSelector, type SumegoRefreshState } from './token-store';
+import { familyRateKey, FamilyRateLimitedError, logoutMatches, refreshFamilyId, TokenStore, type FamilyIdentity, type IssuedTokens, type LogoutSelector, type SumegoRefreshState } from './token-store';
 
 export const OAUTH_SCOPE = 'hebra:mcp';
 const FAMILY_RATE_MESSAGE = 'Demasiadas conexiones nuevas en la última hora.';
@@ -1357,6 +1357,37 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     throw new InvalidGrantError('Refresh token no válido.');
   }
 
+  /**
+   * Un refresh que no es el vigente: si es el inmediatamente anterior y su respuesta pudo
+   * perderse (MCP-02), se reentrega el par emitido, una sola vez, tras comprobar de nuevo en
+   * Lumbre que la autorización sigue activa; si no, `rejectRefresh` (replay, rotación
+   * reciente o caducada). La reentrega no renueva nada ni toca la familia.
+   */
+  private async redeliverOrReject(refreshToken: string, clientId: string, revokedBefore: number): Promise<OAuthTokens> {
+    const familyId = refreshFamilyId(refreshToken);
+    if (familyId === null) return this.rejectRefresh(refreshToken, clientId, revokedBefore);
+    return this.serializeRefresh(familyId, () => this.redeliverInTurn(refreshToken, clientId, revokedBefore));
+  }
+
+  /** `redeliverOrReject` cuando ya se está en el turno de la familia (`serializeRefresh`). */
+  private async redeliverInTurn(refreshToken: string, clientId: string, revokedBefore: number): Promise<OAuthTokens> {
+    const again = this.tokens.lookupRedelivery(refreshToken, clientId, revokedBefore);
+    if (!again) return this.rejectRefresh(refreshToken, clientId, revokedBefore);
+    let account: AuthorizedAccount;
+    try {
+      const active = await this.active(again.familyId, again.grant, again.identity, false);
+      if (!active) throw new InvalidGrantError('Refresh token no válido.');
+      account = active;
+    }
+    catch (error) { if (error instanceof InvalidGrantError) throw error; throw new ServerError('Consentimiento temporalmente no disponible.'); }
+    await this.assertAccountActive(account);
+    // Tras la comprobación: si otra petición lo gastó mientras tanto, ya no hay par.
+    const tokens = this.tokens.takeRedelivery(refreshToken, clientId, revokedBefore);
+    if (!tokens) return this.rejectRefresh(refreshToken, clientId, revokedBefore);
+    logEvent({ event: 'oauth.refresh', result: 'redelivered' });
+    return this.tokensResponse(tokens);
+  }
+
   /** Ejecuta `run` después de los refresh anteriores de la misma familia. */
   private async serializeRefresh<T>(familyId: string, run: () => Promise<T>): Promise<T> {
     const current = (this.refreshQueues.get(familyId) ?? Promise.resolve()).then(run);
@@ -1381,11 +1412,11 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     if (!this.sameResource(resource)) throw new InvalidTargetError(`El resource debe ser ${this.resource}.`);
     const revokedBefore = await this.revokedBefore();
     const found = this.tokens.lookupRefresh(refreshToken, client.client_id, revokedBefore);
-    if (!found) return this.rejectRefresh(refreshToken, client.client_id, revokedBefore);
+    if (!found) return this.redeliverOrReject(refreshToken, client.client_id, revokedBefore);
     return this.serializeRefresh(found.familyId, async () => {
       // Otro refresh de la familia pudo rotar este token mientras esperaba su turno.
       const candidate = this.tokens.lookupRefresh(refreshToken, client.client_id, revokedBefore);
-      if (!candidate) return this.rejectRefresh(refreshToken, client.client_id, revokedBefore);
+      if (!candidate) return this.redeliverInTurn(refreshToken, client.client_id, revokedBefore);
       const { familyId } = candidate;
       // Emitir tokens nuevos exige una introspección fresca: la caché solo ahorra la de `/mcp`.
       let account: AuthorizedAccount;

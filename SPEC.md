@@ -2330,6 +2330,19 @@ Diseño del 26 sep 2026 medido sobre hebra-mcp `5290cd1`, lumbre-mcp `186baec` y
   una introspección de `/mcp` que solo discrepa en la fecha da 503 y no corta la familia.
   Si la escritura falla después de renovar, la familia queda con la fecha vieja y la
   introspección siguiente la corta (cerrado ante la duda).
+  **Respuesta perdida de una renovación (MCP-02, 20 dic 2026).** Si el cliente reintenta con el
+  refresh inmediatamente anterior, del mismo cliente y dentro de los 30 s de la rotación
+  (`REFRESH_REUSE_GRACE_MS`), recibe UNA vez el mismo par (access y refresh) que se emitió, tras
+  una introspección fresca en Lumbre y sin renovar ni tocar la familia. El par vive solo en
+  memoria (`TokenStore.takeRedelivery`): nunca va a `oauth-tokens.json`, y un reinicio del
+  proceso lo olvida (entonces `invalid_grant` sin revocar, como antes). Un segundo reintento, un
+  refresh de dos rotaciones atrás, otro cliente o pasada la ventana no reciben nada: pasada la
+  ventana, la reutilización sigue revocando la familia entera (detección de robo intacta). Coste
+  asumido: quien tenga robado el refresh anterior y lo presente dentro de esos 30 s recibe una
+  vez el par vigente, y desde entonces el legítimo y él comparten el refresh actual; en cuanto
+  uno lo rote, el otro lo reutiliza, y pasada la ventana eso revoca la familia (se detecta, con
+  hasta una renovación de retraso). Dos refresh simultáneos
+  con el mismo token reciben ahora el mismo par (antes, uno de ellos `invalid_grant`).
 - El origen de Lumbre es `LUMBRE_APP_ORIGIN` (H36; por defecto `https://app.lumbre.pro`),
   validado como `HEBRA_MCP_PUBLIC_URL`: destino del backchannel y único origen admitido en
   la URL de consentimiento que devuelve `/requests`. Otro origen da 503 sin redirigir.
