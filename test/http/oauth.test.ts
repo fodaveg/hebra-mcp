@@ -566,15 +566,14 @@ describe('consentimiento y vínculo exacto', () => {
     expect((await mcpCall(issued.access_token)).status).toBe(200);
   });
 
-  it('dos refresh simultáneos conservan la familia y reciben el mismo par; un replay pasado el margen la corta', async () => {
+  it('dos refresh simultáneos conservan la familia; un replay pasado el margen la corta', async () => {
     const issued = await issuedTokens();
     const [a, b] = await Promise.all([
       token({ grant_type: 'refresh_token', refresh_token: issued.refresh_token }),
       token({ grant_type: 'refresh_token', refresh_token: issued.refresh_token })
     ]);
-    expect([a.status, b.status]).toEqual([200, 200]);
-    const winner = await a.json() as { access_token: string; refresh_token: string };
-    expect(await b.json()).toEqual(winner);
+    expect([a.status, b.status].sort()).toEqual([200, 400]);
+    const winner = await (a.status === 200 ? a : b).json() as { access_token: string };
     await expect(provider.verifyAccessToken(winner.access_token)).resolves.toMatchObject({ clientId: DCR_CLIENT_ID });
     clockOffset = 31_000;
     expect((await token({ grant_type: 'refresh_token', refresh_token: issued.refresh_token })).status).toBe(400);
@@ -861,54 +860,6 @@ describe('caché de la introspección positiva', () => {
     expect((await token({ grant_type: 'refresh_token', refresh_token: issued.refresh_token })).status).toBe(400);
   });
 
-  describe('respuesta de una renovación perdida (MCP-02)', () => {
-    const again = (refreshToken: string) => token({ grant_type: 'refresh_token', refresh_token: refreshToken });
-
-    it('el reintento con el refresh anterior, dentro de la ventana, recibe el mismo par una sola vez', async () => {
-      const issued = await issuedTokens();
-      const lost = await (await again(issued.refresh_token)).json() as { access_token: string; refresh_token: string };
-      const retried = await again(issued.refresh_token);
-      expect(retried.status).toBe(200);
-      expect(await retried.json()).toEqual(lost);
-      expect(renewCount).toBe(1);
-      // La ventana se gasta con la reentrega: un tercero no la repite, pero la familia sigue en pie.
-      expect((await again(issued.refresh_token)).status).toBe(400);
-      await expect(provider.verifyAccessToken(lost.access_token)).resolves.toMatchObject({ clientId: DCR_CLIENT_ID });
-      expect((await again(lost.refresh_token)).status).toBe(200);
-    });
-
-    it('pasada la ventana, la reutilización sigue revocando la familia entera', async () => {
-      const issued = await issuedTokens();
-      const lost = await (await again(issued.refresh_token)).json() as { access_token: string };
-      clockOffset = REFRESH_REUSE_GRACE_MS + 1;
-      expect((await again(issued.refresh_token)).status).toBe(400);
-      await expect(provider.verifyAccessToken(lost.access_token)).rejects.toThrow();
-    });
-
-    it('solo el refresh inmediatamente anterior: uno de dos rotaciones atrás revoca', async () => {
-      const issued = await issuedTokens();
-      const first = await (await again(issued.refresh_token)).json() as { refresh_token: string };
-      const second = await (await again(first.refresh_token)).json() as { access_token: string };
-      expect((await again(issued.refresh_token)).status).toBe(400);
-      await expect(provider.verifyAccessToken(second.access_token)).rejects.toThrow();
-    });
-
-    it('con la autorización retirada en Lumbre no se reentrega nada', async () => {
-      const issued = await issuedTokens();
-      await again(issued.refresh_token);
-      deviceActive = false;
-      expect((await again(issued.refresh_token)).status).toBe(400);
-    });
-
-    it('un cliente que no es el de la familia no recibe el par', async () => {
-      const issued = await issuedTokens();
-      await again(issued.refresh_token);
-      const stranger = await provider.exchangeRefreshToken({ client_id: 'otro-cliente' } as never, issued.refresh_token)
-        .then(() => 'entregado', () => 'rechazado');
-      expect(stranger).toBe('rechazado');
-    });
-  });
-
   it('reutilizar un refresh pasado el margen limpia caché, bearer y concesión remota', async () => {
     const issued = await issuedTokens();
     const refreshed = await token({ grant_type: 'refresh_token', refresh_token: issued.refresh_token });
@@ -1124,7 +1075,7 @@ describe('renovación de la concesión con Lumbre (/renew)', () => {
   it('dos refresh simultáneos renuevan una sola vez', async () => {
     const issued = await issuedTokens();
     const results = await Promise.all([refresh(issued.refresh_token), refresh(issued.refresh_token)]);
-    expect(results.map((result) => result.status)).toEqual([200, 200]);
+    expect(results.map((result) => result.status).sort()).toEqual([200, 400]);
     expect(renewCount).toBe(1);
   });
 

@@ -17,10 +17,8 @@
  *   reutilización (lo robó alguien, o lo usó antes): se revoca la familia ENTERA, access
  *   incluidos. Llevar el id de familia dentro del token permite detectarlo sin guardar
  *   una lista de refresh usados. Excepción: el refresh recién rotado, presentado en los
- *   30 s siguientes a la rotación (dos refresh simultáneos, o la respuesta perdida de una
- *   renovación: MCP-02), no revoca nada. Se le REENTREGA una sola vez el par que se emitió
- *   (`takeRedelivery`: solo en memoria, mismo cliente y solo el refresh inmediatamente
- *   anterior); sin ese par (ya entregado de nuevo o reinicio del proceso), da `invalid_grant`.
+ *   30 s siguientes a la rotación (dos refresh simultáneos), da `invalid_grant` sin
+ *   revocar nada.
  * - Revocación global: una familia creada hasta `revokedBefore` local
  *   (`./owner.ts`) está muerta, aunque siga en el fichero.
  * - Persistencia: `oauth-tokens.json` (0600, escritura atómica), que solo escribe este
@@ -45,14 +43,6 @@ const MAX_ACCESS_PER_FAMILY = 4;
 /** Ventana tras una rotación en la que el refresh recién rotado da `invalid_grant` sin
  *  revocar la familia (hallazgo B3 de la auditoría). */
 export const REFRESH_REUSE_GRACE_MS = 30_000;
-/** Lo que se reentrega, en `takeRedelivery`: el par emitido por la última rotación de una familia. */
-interface LastIssued {
-  /** Hash del refresh que se presenta para pedirlo (el rotado) y del que se emitió. */
-  rotatedHash: string;
-  refreshHash: string;
-  issuedAt: number;
-  tokens: IssuedTokens;
-}
 /** Familias nuevas por persona en `FAMILY_RATE_WINDOW_MS`: un ritmo, no un máximo de familias. */
 export const FAMILY_RATE_LIMIT = 20;
 export const FAMILY_RATE_WINDOW_MS = 60 * 60_000;
@@ -167,11 +157,6 @@ export function familyRateKey(identity: FamilyIdentity | null | undefined, accou
   return identity ? `sub:${identity.sub}` : `account:${accountId}`;
 }
 
-/** El id de familia que lleva dentro un refresh con la forma de los nuestros; `null` si no la tiene. */
-export function refreshFamilyId(refreshToken: string): string | null {
-  return REFRESH_PATTERN.exec(refreshToken)?.[1] ?? null;
-}
-
 function sha256(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
@@ -237,8 +222,6 @@ export class TokenStore {
   private familiesRemoved: ((ids: readonly string[]) => () => Promise<void>) | null = null;
   /** Cuándo creó familias cada persona en la última hora, de la más antigua a la más reciente. */
   private readonly familyStarts = new Map<string, number[]>();
-  /** El par de la última rotación de cada familia, solo en memoria (`takeRedelivery`). */
-  private readonly lastIssued = new Map<string, LastIssued>();
 
   /** Índices de hash a familia, para no recorrer todas en cada petición (D22). Solo en memoria: el
    *  fichero no cambia. Se tiran en cuanto algo cambia las familias o sus access y se rehacen al
@@ -508,7 +491,6 @@ export class TokenStore {
       }
       this.prune(revokedBefore, now);
       await authorize?.();
-      const rotatedHash = family.refreshHash;
       family.previousRefreshHash = family.refreshHash;
       family.rotatedAt = now;
       if (renewedExpiresAt !== undefined) {
@@ -523,56 +505,8 @@ export class TokenStore {
       }
       const accessToken = this.newAccess(family, now);
       const nextRefresh = this.newRefresh(family);
-      const tokens = this.issued(family, accessToken, nextRefresh);
-      this.keepIssued(family, rotatedHash, tokens, now);
-      return { ok: true, tokens };
+      return { ok: true, tokens: this.issued(family, accessToken, nextRefresh) };
     });
-  }
-
-  /** La familia y el par guardado de `refreshToken` si cumple lo de `takeRedelivery`; si no, `null`. */
-  private redeliverable(refreshToken: string, clientId: string, revokedBefore: number):
-    { family: Family; kept: LastIssued } | null {
-    const match = REFRESH_PATTERN.exec(refreshToken);
-    const family = match ? this.lookups().byId.get(match[1]!) : undefined;
-    const kept = family ? this.lastIssued.get(family.id) : undefined;
-    const now = this.now();
-    if (!family || !kept || family.clientId !== clientId || !this.alive(family, revokedBefore, now)) return null;
-    const presented = sha256(refreshToken);
-    if (now - kept.issuedAt >= REFRESH_REUSE_GRACE_MS || !sameHash(presented, kept.rotatedHash) ||
-      !sameHash(kept.refreshHash, family.refreshHash)) return null;
-    return { family, kept };
-  }
-
-  /** La familia a la que se podría reentregar el par a quien presenta `refreshToken` (sin
-   *  gastarlo), para comprobar su autorización antes de `takeRedelivery`. */
-  lookupRedelivery(refreshToken: string, clientId: string, revokedBefore: number):
-    { familyId: string; grant: ActiveGrant; identity: FamilyIdentity | null } | null {
-    const found = this.redeliverable(refreshToken, clientId, revokedBefore);
-    if (!found) return null;
-    const { family } = found;
-    return { familyId: family.id, grant: family.grant,
-      identity: family.sub === null ? null : { sub: family.sub, sid: family.sid } };
-  }
-
-  /**
-   * Reentrega, una sola vez, el par que emitió la última rotación a quien presenta el refresh
-   * INMEDIATAMENTE anterior, del mismo cliente, dentro de `REFRESH_REUSE_GRACE_MS` (MCP-02: la
-   * respuesta de una renovación se perdió). Solo vive en memoria: ningún token en claro llega al
-   * disco, y un reinicio del proceso lo olvida (queda `invalid_grant`, como antes). Fuera de esas
-   * condiciones devuelve `null` y la reutilización sigue su camino (`rotateRefresh`: revocar la
-   * familia pasada la ventana). No toca la familia.
-   */
-  takeRedelivery(refreshToken: string, clientId: string, revokedBefore: number): IssuedTokens | null {
-    const found = this.redeliverable(refreshToken, clientId, revokedBefore);
-    if (!found) return null;
-    this.lastIssued.delete(found.family.id);
-    return found.kept.tokens;
-  }
-
-  /** Apunta el par de una rotación y olvida los que ya pasaron la ventana. */
-  private keepIssued(family: Family, rotatedHash: string, tokens: IssuedTokens, now: number): void {
-    for (const [id, kept] of this.lastIssued) if (now - kept.issuedAt >= REFRESH_REUSE_GRACE_MS) this.lastIssued.delete(id);
-    this.lastIssued.set(family.id, { rotatedHash, refreshHash: family.refreshHash, issuedAt: now, tokens });
   }
 
   /** Refresh de Sumego (cifrado) de una familia y su última renovación; `null` sin login de Sumego. */
