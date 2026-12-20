@@ -3354,7 +3354,10 @@ de Hebra (`docs/sondas/opcion-d-contrato.md`, en `59b5d403`) y de la aceptación
 - Las `ruta` de los JSON se normalizan al leerlas (`\` → `/`, NFC). Una absoluta (también `C:`),
   con `..`, dentro de `.hebra-d` o sin `.md` es «base dañada»: ni se lee ni se escribe fuera de la
   carpeta (`safeRuta`, `src/workdir/layout.ts`).
-- `cerrojo`: `checkout`, `apply` y `undo` lo crean en exclusiva con su PID y lo quitan al acabar.
+- `cerrojo`: `checkout`, `apply` y `undo` lo crean con su PID y lo quitan al acabar. Nace completo
+  y en exclusiva (se escribe en un temporal y se enlaza: nunca se lee vacío). Uno de un proceso
+  muerto se aparta con `rename` y solo se borra si es el que se juzgó obsoleto; si otro proceso lo
+  cambió entre medias se devuelve a su sitio y la orden responde «repite la orden» (MCR-05).
   Una segunda orden sobre la misma carpeta sale con 2 y lo dice; uno de un proceso muerto se
   retira. `status`, `diff` y `apply --simular` no lo toman (no escriben).
 - Las bases no terminan en `.md` (un `**/*.md` no las toca) y se comprueban contra su `sha`: una
