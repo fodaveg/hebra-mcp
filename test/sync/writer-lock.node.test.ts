@@ -11,7 +11,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { pathToFileURL } from 'node:url';
+import { build } from 'esbuild';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { WRITER_LOCK_FILE, WriterLock, processIsAlive } from '../../src/lock/writer-lock';
 import { StoreError } from '../../src/store/errors';
 import { LibraryInstance } from '../../src/sync/library-instance';
@@ -85,6 +87,22 @@ afterEach(async () => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
 });
 
+const writerLockBundle = join(tmpdir(), `hebra-mcp-writer-lock-${process.pid}.mjs`);
+
+beforeAll(async () => {
+  await build({
+    entryPoints: [new URL('../../src/lock/writer-lock.ts', import.meta.url).pathname],
+    outfile: writerLockBundle,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node24',
+    logLevel: 'silent'
+  });
+});
+
+afterAll(() => rmSync(writerLockBundle, { force: true }));
+
 describe('WriterLock', () => {
   it('se toma con wx y 0600, y solo lo suelta quien lo tiene', () => {
     const dataDir = tempDataDir();
@@ -148,15 +166,15 @@ describe('WriterLock', () => {
   });
 
   /**
-   * Un proceso de Node real toma el bloqueo con `src/lock/writer-lock.ts` (solo importa
-   * módulos de Node, así que corre con los tipos transformados por Node 24) y termina
-   * por `process.exit` o por una señal: el fichero tiene que desaparecer.
+   * Un proceso de Node real toma el bloqueo con `src/lock/writer-lock.ts` (empaquetado con
+   * esbuild: importa `./exclusive-file`, sin extensión) y termina por `process.exit` o por
+   * una señal: el fichero tiene que desaparecer.
    */
   async function childHoldingLock(
     dataDir: string,
     then: 'exit' | 'wait' | 'own-handler' | 'own-handler-first'
   ) {
-    const source = new URL('../../src/lock/writer-lock.ts', import.meta.url).href;
+    const source = pathToFileURL(writerLockBundle).href;
     // `own-handler`: como `serve`, el proceso tiene su propio oyente de SIGTERM (el apagado
     // que vacía y cierra) y se lo dice al bloqueo (`deferSignalRelease`). El oyente dice si
     // el bloqueo seguía ahí al recibirla y, 100 ms después (un apagado a medias), si sigue
