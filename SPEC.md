@@ -2855,7 +2855,7 @@ cambie algo (cliente desfasado, credencial revocada). No guarda títulos, `sub`,
 Un fichero ilegible no impide arrancar: se trata como vacío y se registra; las escrituras siguen en
 cada SQLite y suben al volver a abrirla. Los temporales que deje un corte se borran al abrir la lista.
 
-La anotación de una biblioteca la hace la primera escritura tras abrirla (en `afterWrite`, tras confirmar en SQLite). Si el proceso muere entre una cosa y otra (una ventana de milisegundos), la escritura sigue en la SQLite: al abrir como escritor, `LibraryInstance` mira las subidas sin hacer y, si las hay, anota la biblioteca antes de arrancar la ronda (MCR-02), para que otra muerte antes de subirlas no las deje sin nombrar. Con la cuenta sin abrir de nuevo no hay quien las suba: es el límite que se acepta, porque anotar antes de confirmar exigiría una transacción entre la SQLite y `control/`.
+La anotación de una biblioteca la hace la primera escritura tras abrirla (en `afterWrite`, tras confirmar en SQLite). Si el proceso muere entre una cosa y otra (una ventana de milisegundos), la escritura sigue en la SQLite: al abrir como escritor, `LibraryInstance` mira las subidas sin hacer y, si las hay, anota la biblioteca antes de arrancar la ronda (MCR-02), para que otra muerte antes de subirlas no las deje sin nombrar. Con la cuenta sin abrir de nuevo no hay quien las suba: es el límite que se acepta, porque anotar en `writeExclusive`, antes de escribir, también anotaría turnos que no escriben (lecturas con guardia, vistas previas, el mantenimiento al abrir y el cierre) y rompe «sin escribir no se anota» (`forward.office-source`, `pending-sweep`, `pending-uploads`): la anotación de más se limpia sola, pero esos turnos dejarían la lista tocada sin haber escrito nada.
 
 - El barrido recorre las entradas de una en una, a propósito: abrir una biblioteca cuesta memoria y
   el barrido no compite con las peticiones por ella. Cada elemento tiene 90 s; pasado el plazo se
@@ -3374,12 +3374,12 @@ de Hebra (`docs/sondas/opcion-d-contrato.md`, en `59b5d403`) y de la aceptación
 - Las `ruta` de los JSON se normalizan al leerlas (`\` → `/`, NFC). Una absoluta (también `C:`),
   con `..`, dentro de `.hebra-d` o sin `.md` es «base dañada»: ni se lee ni se escribe fuera de la
   carpeta (`safeRuta`, `src/workdir/layout.ts`).
-- `cerrojo`: `checkout`, `apply` y `undo` lo crean con su PID y lo quitan al acabar. Nace completo
-  y en exclusiva con `open(…, 'wx')`, que funciona también en exFAT (la pieza común con
+- `cerrojo`: `checkout`, `apply` y `undo` lo crean con su PID y lo quitan al acabar. Se crea
+  en exclusiva con `open(…, 'wx')`, que funciona también en exFAT (la pieza común con
   `writer.lock` es `src/lock/exclusive-file.ts`). Un fichero ilegible o vacío es de quien lo está
   escribiendo hasta pasados 10 s. Uno de un proceso muerto se aparta con `rename` y solo se borra
   si es el que se juzgó obsoleto; si ya no está, se reintenta sin apartar nada, y si otro proceso
-  lo cambió entre medias se devuelve a su sitio y la orden responde «repite la orden» (MCR-05). Un
+  lo cambió entre medias se devuelve a su sitio y la orden responde que otro proceso la está usando, con su PID si se lee (MCR-05); solo si tras tres intentos sigue cambiando responde «repite la orden». Un
   PID reutilizado por otro proceso hace que el cerrojo parezca vivo hasta que este termine.
   Una segunda orden sobre la misma carpeta sale con 2 y lo dice; uno de un proceso muerto se
   retira. `status`, `diff` y `apply --simular` no lo toman (no escriben).
