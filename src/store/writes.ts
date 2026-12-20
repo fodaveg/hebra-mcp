@@ -1080,7 +1080,7 @@ export class NoteWriter {
   async createNote(input: CreateNoteInput): Promise<CreateNoteResult> {
     const { operationId } = input;
     const fingerprint = operationId === undefined ? null : createFingerprint(input);
-    const result = await this.target.writeExclusive(async (store) => {
+    const result = await this.target.writeExclusive(async (store): Promise<CreateNoteResult> => {
       const now = Date.now();
       const replay =
         operationId === undefined || fingerprint === null
