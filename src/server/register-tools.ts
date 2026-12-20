@@ -208,16 +208,8 @@ function countOf(result: unknown): number | undefined {
   return undefined;
 }
 
-/** Una lectura: se repite si no pasa la puerta; al agotar los intentos, `fresh` (la
- *  respuesta del estado fresco) o, sin él, `not_found`. */
-function read(fresh?: () => unknown): Extract<GatePolicy, { kind: 'repeat' }> {
-  return fresh ? { kind: 'repeat', fallback: () => ({ ok: true, value: fresh() }) } : { kind: 'repeat' };
-}
-
-/** Una lista vacía y sin cursor bajo `key`: el estado fresco de un listado. */
-function emptyList(key: string): () => unknown {
-  return () => ({ [key]: [], nextCursor: null });
-}
+/** Una lectura: se repite si no pasa la puerta; al agotar los intentos, `busy_retry` (MCR-01). */
+const READ: Extract<GatePolicy, { kind: 'repeat' }> = { kind: 'repeat' };
 
 /** Una escritura: no se repite, y si algo de lo que nombra ya no se ve, `not_found`. */
 const WRITE: GatePolicy = { kind: 'filter' };
@@ -362,43 +354,25 @@ const REPLACE_REPORT: GatePolicy = {
   }
 };
 
-/** El estado fresco de `hebra_replace_in_notes` en `simulate` y `preview`: nada que
- *  enseñar (un plan vacío, o una página vacía del mismo plan). */
-function replaceFresh(input: { mode?: unknown; planId?: unknown }): () => unknown {
-  return input.mode === 'preview'
-    ? () => ({ mode: 'preview', planId: input.planId, expiresAt: null, notes: [], nextCursor: null })
-    : () => ({
-        mode: 'simulate',
-        planId: null,
-        expiresAt: null,
-        notes: [],
-        nextCursor: null,
-        planNotes: 0,
-        planMatches: 0,
-        cutoff: null,
-        continueAfter: null
-      });
-}
-
 /** Qué hace la puerta final con cada herramienta (`./privacy-gate.ts`). Una herramienta sin
  *  entrada aquí no se puede registrar (`gated` lanza). */
 const GATE_POLICIES: Record<
   string,
   GatePolicy | ((input: Record<string, unknown>, server: ServerContext) => GatePolicy)
 > = {
-  hebra_search: read(emptyList('results')),
-  hebra_grep: read(() => ({ matches: [], nextCursor: null, cutoff: null })),
-  hebra_list_notes: read(emptyList('notes')),
-  hebra_read_note: read(),
-  hebra_note_outline: read(),
-  hebra_list_tags: read(emptyList('tags')),
-  hebra_list_properties: (input) => read(emptyList(input.key === undefined ? 'keys' : 'values')),
-  hebra_query_properties: read(emptyList('notes')),
-  hebra_list_folders: read(emptyList('folders')),
-  hebra_links: read(),
-  hebra_status: read(),
-  hebra_list_spaces: read(),
-  hebra_list_organizations: read(emptyList('organizations')),
+  hebra_search: READ,
+  hebra_grep: READ,
+  hebra_list_notes: READ,
+  hebra_read_note: READ,
+  hebra_note_outline: READ,
+  hebra_list_tags: READ,
+  hebra_list_properties: READ,
+  hebra_query_properties: READ,
+  hebra_list_folders: READ,
+  hebra_links: READ,
+  hebra_status: READ,
+  hebra_list_spaces: READ,
+  hebra_list_organizations: READ,
   hebra_create_note: WRITE,
   hebra_append_to_note: WRITE_WITH_COPY,
   hebra_edit_note: WRITE_WITH_COPY,
@@ -409,22 +383,22 @@ const GATE_POLICIES: Record<
   hebra_clear_conflict: WRITE,
   hebra_trash_note: WRITE,
   hebra_restore_note: WRITE,
-  hebra_list_trash: (input) => read(emptyList(input.kind === 'folders' ? 'folders' : 'notes')),
-  hebra_note_authors: read(),
-  hebra_list_files: read(emptyList('files')),
+  hebra_list_trash: READ,
+  hebra_note_authors: READ,
+  hebra_list_files: READ,
   hebra_trash_file: WRITE,
   hebra_restore_file: WRITE,
-  hebra_read_file: read(),
+  hebra_read_file: READ,
   hebra_replace_file_text: WRITE,
   hebra_create_file: (input) => createFileWrite(input),
   hebra_rename_file: WRITE,
   hebra_move_file: WRITE,
   hebra_duplicate_file: WRITE,
-  hebra_list_versions: read(),
-  hebra_read_version: read(),
+  hebra_list_versions: READ,
+  hebra_read_version: READ,
   hebra_restore_version: WRITE_WITH_COPY,
-  hebra_list_attachments: read(),
-  hebra_read_attachment: read(),
+  hebra_list_attachments: READ,
+  hebra_read_attachment: READ,
   hebra_create_folder: (input) => folderWrite(input),
   hebra_rename_folder: (input) => folderWrite(input),
   // D29: si la carpeta ya no se ve, `not_found`; cualquier otro error ligado a ella, el de D9.
@@ -434,24 +408,24 @@ const GATE_POLICIES: Record<
   hebra_replace_in_notes: (input, server) =>
     input.mode === 'apply' || input.mode === 'undo'
       ? REPLACE_REPORT
-      : { ...read(replaceFresh(input)), discard: (outcome) => discardPlan(server, outcome) },
+      : { ...READ, discard: (outcome) => discardPlan(server, outcome) },
   // D18: simular es una lectura (se repite, y el plan descartado se borra); aplicar, una
   // escritura. Sin intento que pase, la simulación responde `not_found`.
   hebra_jd_new_id: (input, server) =>
-    input.mode === 'apply' ? WRITE : { ...read(), discard: (outcome) => discardJdPlan(server, outcome) },
-  hebra_jd_audit: read(),
+    input.mode === 'apply' ? WRITE : { ...READ, discard: (outcome) => discardJdPlan(server, outcome) },
+  hebra_jd_audit: READ,
   // D19: como `hebra_jd_new_id`; deshacer también es una escritura.
   hebra_jd_move: (input, server) =>
     input.mode === 'apply' || input.mode === 'undo'
       ? WRITE
-      : { ...read(), discard: (outcome) => discardJdMovePlan(server, outcome) },
+      : { ...READ, discard: (outcome) => discardJdMovePlan(server, outcome) },
   // C-36: importar un Office es una escritura (con `preview` no escribe, pero nombra lo mismo).
   hebra_import_office: WRITE,
   // H-177 (D28): leer y pintar una hoja son lecturas (se repiten); crear un `.ods` es crear un
   // fichero (un nombre que la puerta no confirma, `file_name_unavailable`), y editar, una escritura.
   // Las dos dejan salir el rechazo del lote con sus campos (`documentWrite`, H-MCP-ERROR-LECTOR).
-  hebra_read_sheet: read(),
-  hebra_render_sheet: read(),
+  hebra_read_sheet: READ,
+  hebra_render_sheet: READ,
   hebra_create_sheet: (input) => documentWrite(createFileWrite(input)),
   hebra_edit_sheet: documentWrite(WRITE)
 };
@@ -515,7 +489,7 @@ function noteToolError(name: string, error: ToolError): void {
  * que es lo que evita la fuga de §1 (una nota que el sync movió a una carpeta privada, o le
  * añadió una etiqueta privada, mientras el proceso vive) y el fallo simétrico (una nota nueva
  * del sync, invisible hasta reiniciar). Después, la puerta: una lectura que no pasa se repite
- * entera, hasta `GATE_ATTEMPTS` veces, y si la última tampoco pasa sale el estado fresco; una
+ * entera, hasta `GATE_ATTEMPTS` veces, y si la última tampoco pasa sale `busy_retry`; una
  * escritura no se repite, su informe se filtra. Un solo log por llamada, del resultado final.
  * `privacyLoad` dice qué notas carga ese filtro antes de `run` (`ToolPrivacyLoad`).
  */
@@ -595,9 +569,11 @@ async function runTool(
     if (verdict.configChanged) gateStats.repeatsByConfig += 1;
     await policy.discard?.(outcome);
   }
-  // Ningún intento pasó: el estado fresco, nunca lo que se leyó.
+  // Ningún intento pasó: nunca lo que se leyó, y tampoco una respuesta vacía que se confunda con
+  // «no hay nada» (MCR-01). Un error reintentable, el mismo para toda herramienta y entrada: no
+  // dice qué cambió ni si lo oculto tiene algo que ver.
   gateStats.fresh += 1;
-  return finish(policy.kind === 'repeat' && policy.fallback ? policy.fallback() : NOT_FOUND_OUTCOME());
+  return finish({ ok: false, error: new ToolError('busy_retry') });
 }
 
 /** Las herramientas que cada servidor registró por la puerta final (`gated`). */

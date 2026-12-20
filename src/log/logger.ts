@@ -32,6 +32,9 @@ export type ToolErrorCode =
   | 'privacy_config_unresolved'
   | 'invalid_input'
   | 'busy_other_instance'
+  // Una lectura que no pasó la puerta final en ningún intento porque la biblioteca no paró de
+  // cambiar durante la llamada (MCR-01, `src/server/privacy-gate.ts`): reintentable, sin datos.
+  | 'busy_retry'
   // Adjunto en un apartado (11 oct 2026): el escritor es de una versión anterior que no
   // conoce la op; se rechaza antes de escribir.
   | 'writer_outdated'

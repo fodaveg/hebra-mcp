@@ -1288,14 +1288,16 @@ El dispositivo acumula tres secretos:
   5. Si algo no se cumple en una LECTURA, no se poda la respuesta (podar dejaba huecos en
      cursores, recuentos y resoluciones calculados con ello): se REPITE la llamada entera, también
      si dio un error, con un filtro y una época nuevos, hasta 3 veces (`GATE_ATTEMPTS`). Si la
-     tercera tampoco pasa, sale el estado fresco que declara la
-     herramienta: una lista vacía y sin cursor en las listas y búsquedas, un plan vacío o una
-     página vacía en `hebra_replace_in_notes`, y `not_found` en lo demás; nunca lo que se leyó. El
-     estado fresco es indistinguible del final real de una lista (o de un plan sin notas): a
-     propósito no lleva ninguna marca, porque esa marca diría que algo cambió en mitad de la
-     llamada, quizá algo oculto (revisión independiente, punto 6). Coste asumido: una nota visible
-     que se edita varias veces seguidas justo mientras se lee puede responder `not_found` o faltar
-     de una lista (la siguiente llamada la trae). Una simulación repetida borra el plan del
+     tercera tampoco pasa, sale `busy_retry` (MCR-01, 20 dic 2026): un error reintentable, sin
+     campos y el MISMO para toda herramienta, entrada y estado (una nota visible, una oculta, una
+     inexistente), así que no dice nada de lo oculto; nunca lo que se leyó. Antes salía un estado
+     fresco (lista vacía, plan vacío o `not_found`), indistinguible del final real de una lista:
+     un agente podía concluir que una nota no existía y crearla duplicada. Lo único que revela
+     `busy_retry` es que la biblioteca cambió tres veces seguidas durante la llamada, algo que el
+     agente ya podía medir por la latencia de las repeticiones y que no depende de qué cambió ni
+     de si fue algo oculto. La garantía no cambia: no sale ni se poda nada de lo que se leyó con
+     un filtro viejo; solo cambia lo que ve el agente cuando no hay respuesta que dar. La
+     siguiente llamada, con la biblioteca quieta, la trae. Una simulación repetida borra el plan del
      intento descartado (nadie vio su `planId`) y su log `replace.batch` solo sale del intento que
      se responde.
   Los cursores solo llevan posiciones de lo devuelto, que la puerta juzga con todo lo demás: el de
@@ -1321,7 +1323,7 @@ El dispositivo acumula tres secretos:
   tiempo): sin escrituras, ninguna repetición; con una escritura por segundo, se repitieron una
   vez 6 de 300 `hebra_read_note` y 9 de 300 `hebra_search`, sin ningún estado fresco; con una
   escritura cada 20 ms (más de una por llamada) o en cada lectura, todas se repitieron tres veces
-  y las 300 acabaron en el estado fresco (`not_found`, lista vacía). Es el coste de cerrar por
+  y las 300 acabaron en el estado fresco (`not_found` o lista vacía en la medición de entonces; hoy `busy_retry`). Es el coste de cerrar por
   defecto: mientras alguien escribe sin parar más deprisa de lo que dura una llamada, las
   lecturas no responden; con las rondas de sync de verdad (de una en una, separadas por
   segundos) es una repetición de vez en cuando. **Coste medido** (11 oct 2026, este Mac, Node 24, biblioteca sintética de

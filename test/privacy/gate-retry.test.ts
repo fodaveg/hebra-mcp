@@ -1,12 +1,14 @@
 /**
  * La puerta final de privacidad (`src/server/privacy-gate.ts`, tarea d64e187e): si algo que
  * usó la respuesta cambió o dejó de verse, no poda, REPITE la llamada entera, como mucho
- * `GATE_ATTEMPTS` veces; si ningún intento pasa, responde el estado fresco (vacío o
- * `not_found`), nunca lo que se leyó.
+ * `GATE_ATTEMPTS` veces; si ningún intento pasa, responde `busy_retry` (MCR-01: un error
+ * reintentable y el mismo para todo), nunca lo que se leyó ni una respuesta vacía.
  */
 import { expect, it, vi } from 'vitest';
 import { GATE_ATTEMPTS } from '../../src/server/privacy-gate';
 import { auditHarness, createNote, NOT_FOUND, saveBody } from './audit-harness';
+
+const BUSY_RETRY = { error: 'busy_retry' };
 
 it('una nota editada mientras se lee: se repite la llamada y sale la fila nueva', async () => {
   const h = await auditHarness(async (engine) => (await createNote(engine, null, '# Puerta\nantes\n')).id);
@@ -26,7 +28,7 @@ it('una nota editada mientras se lee: se repite la llamada y sale la fila nueva'
   }
 });
 
-it(`si ningún intento pasa (${GATE_ATTEMPTS}), una lectura responde not_found y no lo leído`, async () => {
+it(`si ningún intento pasa (${GATE_ATTEMPTS}), una lectura responde busy_retry y no lo leído`, async () => {
   const h = await auditHarness(async (engine) => (await createNote(engine, null, '# Inestable\nv0\n')).id);
   const read = h.port.noteRead.bind(h.port);
   let edits = 0;
@@ -39,14 +41,14 @@ it(`si ningún intento pasa (${GATE_ATTEMPTS}), una lectura responde not_found y
   try {
     const response = await h.call('hebra_read_note', { id: h.extra });
     expect(spy).toHaveBeenCalledTimes(GATE_ATTEMPTS);
-    expect(response.json).toEqual(NOT_FOUND);
+    expect(response.json).toEqual(BUSY_RETRY);
   } finally {
     spy.mockRestore();
     await h.close();
   }
 });
 
-it('si ningún intento pasa, una lista responde vacía y sin cursor', async () => {
+it('si ningún intento pasa, una lista responde busy_retry y no una vacía', async () => {
   const h = await auditHarness(async (engine) => {
     const folder = await engine.folderCreate(null, 'PuertaLista');
     return (await createNote(engine, folder.id, '# Listada\nv0\n')).id;
@@ -61,7 +63,7 @@ it('si ningún intento pasa, una lista responde vacía y sin cursor', async () =
   try {
     const response = await h.call('hebra_list_notes', { folder: 'PuertaLista' });
     expect(spy).toHaveBeenCalledTimes(GATE_ATTEMPTS);
-    expect(response.json).toEqual({ notes: [], nextCursor: null });
+    expect(response.json).toEqual(BUSY_RETRY);
   } finally {
     spy.mockRestore();
     await h.close();
@@ -85,6 +87,34 @@ it('una escritura no se repite: si su nota pasa a oculta en la ronda, not_found 
   } finally {
     append.mockRestore();
     round.mockRestore();
+    await h.close();
+  }
+});
+
+it('busy_retry es idéntico para una nota visible, una oculta y una que no existe (no dice nada de lo oculto)', async () => {
+  const h = await auditHarness(async (engine) => (await createNote(engine, null, '# Inestable\nv0\n')).id);
+  const churn = async (): Promise<void> => {
+    await h.mutate((engine) => saveBody(engine, h.extra, `# Inestable\nv${Math.random()}\n`));
+  };
+  // La época se toma al empezar cada intento: escribir justo después la cambia antes de la puerta,
+  // sea cual sea la nota que se pida.
+  const epoch = h.port.privacyEpoch.bind(h.port);
+  const spy = vi.spyOn(h.port, 'privacyEpoch').mockImplementation(async () => {
+    const taken = await epoch();
+    await churn();
+    return taken;
+  });
+  try {
+    const answers = [];
+    for (const id of [h.extra, h.library.privateTagNoteId, 'no-existe']) {
+      answers.push(await h.call('hebra_read_note', { id }));
+    }
+    for (const answer of answers) {
+      expect(answer.isError).toBe(true);
+      expect(answer.raw).toBe(JSON.stringify(BUSY_RETRY));
+    }
+  } finally {
+    spy.mockRestore();
     await h.close();
   }
 });
