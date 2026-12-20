@@ -805,7 +805,7 @@ Detalle de las escrituras (D2):
     `operationId` el fichero, el hash y el TEXTO anterior (con su BOM), su tipo y el hash que
     escribió ese reemplazo (`next_sha256`, revisión M1), 7 días; como mucho 200 entradas y
     50 000 000 bytes (al guardar una que lo pasaría, caen las más antiguas, nunca la que se
-    acaba de guardar); se purga al empezar cada reemplazo. `undoOperationId` escribe ese texto
+    acaba de guardar; la descripción de la herramienta y `errores.md` dicen estos topes, porque una entrada recortada por ellos responde igual que una caducada: `invalid_input` sin escribir, MCP-03); se purga al empezar cada reemplazo. `undoOperationId` escribe ese texto
     como un reemplazo más (con su `expectedSha256`, su `operationId` y su propia entrada, así
     que también se deshace), solo si el fichero sigue con `next_sha256`: si alguien lo cambió
     después, `file_changed`, y lo de después no se pisa. `next_sha256` se guarda antes de
