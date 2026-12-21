@@ -1901,6 +1901,7 @@ configurada por debajo, y eso la rechaza (`test/tools/folder-trash.test.ts`).
   (`sync.round`, `sync.lease_lost`, `sync.record_error`, `sync.conflict_copy` y, desde el
   submódulo en `59b5d403`, `sync.blob_unreadable`, que solo lleva el tamaño del adjunto, y,
   desde `aea2181c`, `substring.index`, el relleno del índice de subcadena, §8), con ids opacos, códigos y recuentos.
+  `sync.missing_blob_check_failed` informa de una consulta fallida de adjuntos ausentes, sin campos.
   La credencial tiene dos: `pairing.revoked` (`source`: `relay`, `agent_key` o `lumbre`, §12.9) y,
   desde D24, `pairing.restored` (`source: relay` y `failedRetries`, los reintentos fallidos antes de
   recuperarla), una vez cada uno por cambio.

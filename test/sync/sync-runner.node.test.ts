@@ -215,6 +215,33 @@ describe('SyncRunner: hebra-mcp como un dispositivo más', () => {
     ]);
   });
 
+  it('un fallo al comprobar adjuntos ausentes queda en el log sin datos y la ronda sigue', async () => {
+    const relay = new InMemoryLibraryRelay();
+    const port = await openNodeLibraryPort({ sqlitePath: ':memory:' });
+    try {
+      const syncPort = port.syncStorePort();
+      const lost = vi.spyOn(syncPort, 'syncBlobsLost').mockRejectedValueOnce(new Error('dato privado'));
+      const emit = vi.fn();
+      const runner = await SyncRunner.create({
+        port: syncPort,
+        transport: relay,
+        blobTransport: relay,
+        identity: IDENTITY,
+        vaultKey: VAULT_KEY,
+        intervalMs: null,
+        emit
+      });
+
+      expect((await runner.requestRound())?.result).toBe('ok');
+      expect(lost).toHaveBeenCalled();
+      expect(emit.mock.calls.filter(([event]) => event === 'sync.missing_blob_check_failed')).toEqual([
+        ['sync.missing_blob_check_failed', {}]
+      ]);
+    } finally {
+      port.close();
+    }
+  });
+
   it('un 403 por el transporte HTTP de Hebra (fetch real inyectado) también revoca', async () => {
     const port = await openNodeLibraryPort({ sqlitePath: ':memory:' });
     const seen: string[] = [];

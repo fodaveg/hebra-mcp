@@ -182,6 +182,7 @@ export type SyncLogEventName =
   | 'sync.records_without_rev'
   | 'sync.conflict_copy'
   | 'sync.blob_unreadable'
+  | 'sync.missing_blob_check_failed'
   // §27.4 (RT-2c de Hebra): una nota de espacio no se pudo combinar y salió la copia; solo el
   // motivo cerrado. Va junto a `sync.conflict_copy`.
   | 'sync.space_merge_copy'
@@ -318,6 +319,8 @@ function logFieldsOf(event: LibrarySyncEvent): SyncLogFields {
     case 'sync.blob_unreadable':
       // Solo el tamaño: el motor no da nombre, ruta ni hash, y aquí tampoco se añaden.
       return { byteLength: event.byteLength };
+    case 'sync.missing_blob_check_failed':
+      return {};
     case 'sync.space_merge_copy':
       return { recordId: event.recordId, copyId: event.copyId, reason: event.reason };
     case 'sync.ydoc_unreadable':

@@ -21,6 +21,7 @@ import * as Y from 'yjs';
 import type { DocHeadRecord, DocStorePort } from '../../vendor/hebra/src/lib/documents/contract';
 import { newDocumentHead } from '../../vendor/hebra/src/lib/documents/sync/lifecycle';
 import { buildOds } from '../../vendor/hebra/src/lib/sheets/adapter/sheet-adapter.fixture';
+import { readDatabaseTables } from '../../vendor/hebra/src/lib/sheets/objects/tables';
 import { createSheetAdapter, prepareSheetBase, type SheetOp } from '../../src/sheets';
 import { createSheetDocumentExporter } from '../../src/server/tools/sheet-export';
 import { SHEET_DOCUMENT_MAX_BYTES, SHEET_ODS_READ_LIMITS } from '../../src/store/sheet-limits';
@@ -46,12 +47,16 @@ async function coreExporter(): Promise<CoreExporter> {
  * Un documento con el andamio y `A1 = 7` en un segmento; con `recent`, un `A1 = 'reciente'` más.
  * El fichero base es el del fixture del adaptador, u otro con `base`.
  */
-async function state(options: { recent: boolean; base?: Uint8Array }) {
+async function state(options: { recent: boolean; base?: Uint8Array; extraOps?: readonly SheetOp[] }) {
   const base = options.base ?? buildOds();
   const adapter = createSheetAdapter(await prepareSheetBase(base));
   const doc = new Y.Doc();
   adapter.scaffold(base, doc);
-  doc.transact(() => adapter.applyOp(doc, setA1(7), { newId: () => 'x' }), 'agent');
+  doc.transact(() => {
+    for (const op of [setA1(7), ...options.extraOps ?? []]) {
+      adapter.applyOp(doc, op, { newId: () => 'x' });
+    }
+  }, 'agent');
   const segment = Y.encodeStateAsUpdateV2(doc);
   let recent = '';
   if (options.recent) {
@@ -98,6 +103,37 @@ describe('exportador de .ods del escritor (H-BLOQUEO-SYNC)', () => {
       expect(await a1Of(mine.bytes)).toBe(recent ? 'reciente' : 7);
     });
   }
+
+  it('reabre el .ods exportado cuando un filtro traía un control que XML no admite', async () => {
+    const s = await state({
+      recent: false,
+      extraOps: [{
+        type: 'rule.put',
+        kind: 'filter',
+        id: 'filtro',
+        body: JSON.stringify({
+          v: 1,
+          sheet: 's0',
+          top: 'b0',
+          bottom: 'b1',
+          left: 'b0',
+          right: 'b0',
+          header: true,
+          columns: [{ col: 'b0', join: 'and', tests: [{ kind: 'text', op: 'contains', text: 'a\u000Bb' }] }]
+        })
+      }]
+    });
+    const { bytes } = await createSheetDocumentExporter()(
+      { libraryId: 'personal', store: s.store as DocStorePort, blobRead: s.blobRead },
+      FILE,
+      s.head
+    );
+    expect(await a1Of(bytes)).toBe(7);
+    const content = unzipSync(bytes)['content.xml'];
+    const { tables } = readDatabaseTables([{ path: 'content.xml', bytes: content }]);
+    expect(tables).toHaveLength(1);
+    expect(new TextDecoder().decode(content)).toContain('table:value="ab"');
+  });
 
   it('exporta un .ods que se lee aunque descomprimido entero pase de los topes de lectura (H-TOPES-MCP)', async () => {
     const base = photoOds();

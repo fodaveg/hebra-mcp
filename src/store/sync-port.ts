@@ -64,6 +64,7 @@ export function createSyncStorePort(
     syncMinClient: () => read(() => engine.syncMinClient()),
     syncStatus: () => read(() => engine.syncStatus()),
     syncBlobsPending: (limit) => read(() => engine.syncBlobsPending(limit)),
+    syncBlobsLost: (limit) => read(() => engine.syncBlobsLost(limit)),
     syncBlobsRemoteOnly: (after, limit) => read(() => engine.syncBlobsRemoteOnly(after, limit)),
     syncBlobsMarkUploaded: (sha256s) => write(() => engine.syncBlobsMarkUploaded(sha256s)),
     syncBlobsMarkTooLarge: (sha256s) => write(() => engine.syncBlobsMarkTooLarge(sha256s)),

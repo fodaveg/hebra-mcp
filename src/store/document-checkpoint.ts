@@ -39,7 +39,6 @@ import type {
   DocStorePort
 } from '../../vendor/hebra/src/lib/documents/contract';
 import {
-  autoCheckpointDue,
   takeCheckpoint,
   type CheckpointDeps
 } from '../../vendor/hebra/src/lib/documents/sync/checkpoint';
@@ -84,6 +83,13 @@ const MIME: Record<DocFormat, string> = {
   ods: 'application/vnd.oasis.opendocument.spreadsheet',
   odp: 'application/vnd.oasis.opendocument.presentation'
 };
+
+/** D28 del MCP conserva la cadencia automática tras un lote del agente. */
+const CHECKPOINT_INTERVAL_MS = 30 * 60 * 1000;
+
+function autoCheckpointDue(head: DocHeadRecord, now: number): boolean {
+  return head.versions.every(({ savedAt }) => now - savedAt >= CHECKPOINT_INTERVAL_MS);
+}
 
 /** Una operación a la vez por documento y canal, como las del cableado de Hebra. */
 const serials = new WeakMap<DocumentChannelSource, DocSerial>();

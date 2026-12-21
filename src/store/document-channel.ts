@@ -28,6 +28,8 @@ import { writeRejected } from './errors';
 import type { BlobPutOptions, BlobPutResult, FileRow } from './writes';
 import { syncDocClearExternal, syncDocExternalMarks } from '../../vendor/hebra/src/lib/library/sync-store';
 import type {
+  CountPendingVersions,
+  DocFormat,
   DocFormatAdapter,
   DocHeadRecord,
   DocSession,
@@ -42,6 +44,12 @@ import {
   type DocumentSyncWiring,
   type DocumentWiringStorage
 } from '../../vendor/hebra/src/lib/documents/sync/wiring';
+
+const pendingVersionCounters: Partial<Record<DocFormat, () => Promise<CountPendingVersions>>> = {
+  ods: async () =>
+    (await import('../../vendor/hebra/src/lib/documents/kinds/ods/pending-versions'))
+      .countPendingVersions
+};
 
 /** El puerto del almacén que ve el cableado: el de sync de Hebra más lo atómico y los libros. */
 export type DocumentPort = DocumentSyncPort &
@@ -472,6 +480,10 @@ export function wireDocuments(source: DocumentChannelSource, hooks: DocumentWire
         fileId,
         head
       ),
+    async countPendingVersions(stored) {
+      const count = await pendingVersionCounters[stored.head.format]?.();
+      return count ? count(stored) : 0;
+    },
     requestRound: () => hooks.requestRound(),
     readBlob: (sha256) => hooks.readBlob(sha256),
     externalMarks: () => source.externalMarks(),
