@@ -27,7 +27,9 @@ Estado a 28 de noviembre de 2026: el servidor MCP tiene 53 herramientas
   líneas. Con un tope de tiempo (`cutoff` y `nextCursor` para seguir) y sin ningún recuento
   que delate las notas privadas. Medido sobre unos 20 MB: entre 8 y 118 ms por consulta.
 - Creación y edición: `hebra_create_note`, `hebra_append_to_note` y `hebra_edit_note`
-  (por sustituciones). `hebra_append_to_note` acepta un `operationId` opcional (10 oct
+  (por sustituciones). `hebra_create_note` acepta el mismo `operationId` opcional (20 dic
+  2026): reintentar no crea otra nota y devuelve la primera con `replayed: true`.
+  `hebra_append_to_note` acepta un `operationId` opcional (10 oct
   2026): con él, reintentar tras perder la respuesta (un despliegue, `busy_other_instance`)
   no vuelve a añadir el texto y devuelve lo guardado con `replayed: true`, durante 24 h;
   sin él, cada llamada añade.

@@ -35,9 +35,8 @@
  *    al empezar, ANTES de su filtro, tiene que ser la de la transacción de la puerta.
  * 5. Si algo de eso no se cumple, no se poda la respuesta (podar deja huecos en cursores,
  *    recuentos y resoluciones que ya se calcularon con ello): se REPITE la llamada entera con
- *    un filtro nuevo, hasta `GATE_ATTEMPTS` veces. Si la última tampoco pasa, sale la
- *    respuesta del estado fresco que declara la herramienta (una lista vacía o `not_found`),
- *    nunca la vieja.
+ *    un filtro nuevo, hasta `GATE_ATTEMPTS` veces. Si la última tampoco pasa, sale `busy_retry`
+ *    (MCR-01), nunca la respuesta vieja ni una vacía que parezca «no hay nada».
  *
  * Los cursores solo llevan posiciones de lo devuelto (la clave de la última nota devuelta, una
  * nota ya mirada), y tanto la nota que nombran como la que decide que HAYA cursor (la de mirar
@@ -76,7 +75,7 @@ import type { HebraLibraryPort } from '../store/types';
 import type { ServerContext } from './context';
 import { ToolError } from './errors';
 
-/** Intentos de una llamada antes de responder el estado fresco. */
+/** Intentos de una llamada antes de responder `busy_retry` o `not_found` (MCR-01). */
 export const GATE_ATTEMPTS = 3;
 
 /** Una fila usada con su sello. Si la respuesta tomó algo de dos lecturas de la misma fila
@@ -439,8 +438,8 @@ export type ToolOutcome = { ok: true; value: unknown } | { ok: false; error: Too
 /**
  * Qué hace la puerta con una herramienta (`register-tools.ts`):
  * - `repeat` (las lecturas): si no pasa (lo declarado, la configuración o la época), se repite
- *   entera, también si dio un error; al agotar los intentos, `fallback`, la respuesta del
- *   estado fresco (por defecto, `not_found`). `discard` deshace lo que deja un intento
+ *   entera, también si dio un error; al agotar los intentos, `busy_retry` (MCR-01).
+ *   `discard` deshace lo que deja un intento
  *   descartado (el plan de una simulación).
  * - `filter` (las escrituras): no se repiten. Un informe se reduce a lo que resiste el filtro
  *   nuevo (`redact`, sobre lo declarado: por defecto, si algo ya no se ve, `not_found`); la
@@ -452,7 +451,6 @@ export type ToolOutcome = { ok: true; value: unknown } | { ok: false; error: Too
 export type GatePolicy =
   | {
       kind: 'repeat';
-      fallback?: () => ToolOutcome;
       discard?: (outcome: ToolOutcome) => Promise<void>;
     }
   | {
@@ -492,7 +490,7 @@ export function redactWhole(outcome: ToolOutcome, verdict: GateVerdict): ToolOut
 
 /**
  * Lo que repite la puerta, para medirlo (SPEC.md §6.3; `test/perf/gate-repeats.perf.ts`):
- * llamadas, intentos repetidos (y por qué) y respuestas del estado fresco. Solo números, en
+ * llamadas, intentos repetidos (y por qué) y respuestas `busy_retry` (`fresh`). Solo números, en
  * este proceso; nunca sale en ninguna respuesta ni en el log.
  */
 export const gateStats = {

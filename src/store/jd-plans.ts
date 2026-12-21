@@ -6,7 +6,7 @@
  * época de privacidad de la puerta final incluye `data_version` de la biblioteca, que sube con
  * cualquier escritura de OTRA conexión, también la de un plan; en la misma base, una
  * simulación pedida desde un lector cambiaría la época de su propia llamada y la puerta la
- * repetiría hasta responder el estado fresco. Hebra no lo conoce y no viaja por sync. Lo crea
+ * repetiría hasta agotar los intentos y responder `busy_retry`. Hebra no lo conoce y no viaja por sync. Lo crea
  * el escritor al abrir en lectura-escritura; un lector nunca lo lee ni lo escribe (simular y
  * aplicar pasan por el escritor, también desde un lector por `writer.sock`).
  *

@@ -12,7 +12,8 @@
  * por `id` de petición. Cada petición lleva `op` y `params`. Todas las escrituras llevan
  * `privacy`, la configuración de privados del LECTOR, que el escritor aplica dentro del
  * turno de la escritura (D2 ampliada, 28 sep 2026); sin ella, `invalid_request`:
- * - `createNote` `{body, folderId, privacy}` → `{id, title, folderId}`.
+ * - `createNote` `{body, folderId, operationId?, privacy}` → `{id, title, folderId,
+ *   replayed?, operationId?}` (MCP-01: `operationId` con el registro de `appendToNote`).
  * - `appendToNote` `{id, text, heading?, headingOccurrence?, operationId?, privacy}` →
  *   `{id, outcome, copyId?, revision?, totalChars?, appended?, replayed?, operationId?}`,
  *   ya con la ronda de sync esperada en el escritor (como `hebra_append_to_note` con
@@ -464,7 +465,9 @@ function createInputOf(params: Record<string, unknown>): CreateNoteInput {
   const { body, folderId } = params;
   if (typeof body !== 'string' || body.length > CREATE_BODY_MAX_LENGTH) throw new InvalidRequest();
   if (folderId !== null && folderId !== undefined && !isId(folderId)) throw new InvalidRequest();
-  return { body, folderId: folderId ?? null, privacy: privacyOf(params.privacy) };
+  const idempotency =
+    params.operationId === undefined ? {} : { operationId: operationIdOf(params.operationId) };
+  return { body, folderId: folderId ?? null, ...idempotency, privacy: privacyOf(params.privacy) };
 }
 
 /** `heading`/`headingOccurrence` de `appendToNote` y `addAttachment` (D11): sin `heading`,

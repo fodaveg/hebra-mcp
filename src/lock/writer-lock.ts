@@ -13,8 +13,8 @@
  * - Recuperar un huérfano sin carreras: dos instancias pueden ver a la vez el mismo PID
  *   muerto. Cada una RENOMBRA el fichero a un nombre propio (atómico) y comprueba que lo
  *   que se llevó es exactamente el huérfano que leyó (mismo `nonce`). Si se llevó un
- *   bloqueo recién creado por otra, lo devuelve con `link` (atómico, no pisa uno nuevo)
- *   y no lo toma. Además, el poseedor revisa en cada comprobación (`verify`) que el
+ *   bloqueo recién creado por otra, lo devuelve con `link` (atómico, no pisa uno nuevo) y con
+ *   copia exclusiva donde no lo haya (`./exclusive-file.ts`), y no lo toma. Además, el poseedor revisa en cada comprobación (`verify`) que el
  *   fichero sigue siendo el suyo, y si no, deja de escribir.
  * - Soltarlo: al cerrar, en `exit` y en `SIGINT`/`SIGTERM`/`SIGHUP`, borrando el fichero
  *   solo si sigue siendo el suyo (mismo `nonce`). Si el proceso declaró su propio apagado
@@ -35,26 +35,21 @@
  * un arranque exige tener `control/server.lock` (`./server-lock.ts`), y eso es lo que
  * prueba que los arranques anteriores están muertos.
  */
-import {
-  closeSync,
-  fsyncSync,
-  linkSync,
-  openSync,
-  readFileSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeSync
-} from 'node:fs';
+import { unlinkSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { constants as osConstants } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import {
+  createExclusive as createExclusiveFile,
+  processIsAlive,
+  readIfExists,
+  retireObsolete,
+  unreadableIsStale
+} from './exclusive-file';
+
+export { processIsAlive };
 
 export const WRITER_LOCK_FILE = 'writer.lock';
-
-/** Un fichero de bloqueo sin JSON válido (otra instancia está a mitad de escribirlo)
- *  solo se considera huérfano pasado este tiempo desde su última modificación. */
-const UNREADABLE_LOCK_GRACE_MS = 10_000;
 
 interface LockContent {
   pid: number;
@@ -131,15 +126,6 @@ function ownerOfContent(content: LockContent, me: LockObserver): Exclude<WriterL
   return me.isAlive(content.pid) ? 'other-process' : 'stale';
 }
 
-/** ¿Lleva un fichero ilegible más tiempo del que tarda otra instancia en escribirlo? */
-function unreadableIsStale(path: string, now: number): boolean {
-  try {
-    return now - statSync(path).mtimeMs > UNREADABLE_LOCK_GRACE_MS;
-  } catch {
-    return false;
-  }
-}
-
 /**
  * Clasifica el `writer.lock` de `dataDir` sin tocarlo. Toma el arranque de la raíz que
  * contiene `dataDir` (`serverBootIdFor`). Sin arranque registrado, un mismo PID sale
@@ -147,13 +133,8 @@ function unreadableIsStale(path: string, now: number): boolean {
  */
 export function classifyWriterLock(dataDir: string, options: ClassifyWriterLockOptions = {}): WriterLockOwner {
   const path = join(dataDir, WRITER_LOCK_FILE);
-  let raw: string;
-  try {
-    raw = readFileSync(path, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return 'none';
-    throw error;
-  }
+  const raw = readIfExists(path);
+  if (raw === null) return 'none';
   const content = parseLock(raw);
   if (!content) return unreadableIsStale(path, (options.now ?? Date.now)()) ? 'stale' : 'other-process';
   return ownerOfContent(content, {
@@ -173,17 +154,6 @@ export interface WriterLockOptions {
   /** Registrar la liberación en `exit` y en las señales. Por defecto, sí. */
   releaseOnExit?: boolean;
   now?: () => number;
-}
-
-/** `process.kill(pid, 0)`: `ESRCH` = no existe; `EPERM` = existe (de otro usuario). */
-export function processIsAlive(pid: number): boolean {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }
 
 function parseLock(text: string): LockContent | null {
@@ -285,7 +255,7 @@ export class WriterLock {
       }
       const observed = this.observe();
       if (observed.kind === 'held') return false;
-      if (observed.kind === 'orphan') this.removeOrphan(observed.raw);
+      if (observed.kind === 'orphan') retireObsolete(this.path, observed.raw);
       // `absent` (lo soltaron entre medias) u huérfano retirado: otro intento.
     }
     return false;
@@ -319,35 +289,17 @@ export class WriterLock {
   }
 
   private createExclusive(): boolean {
-    let fd: number;
-    try {
-      fd = openSync(this.path, 'wx', 0o600);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') return false;
-      throw error;
-    }
-    try {
-      const content: LockContent = {
-        pid: this.pid,
-        nonce: this.nonce,
-        startedAt: new Date(this.now()).toISOString(),
-        ...(this.serverBootId !== undefined ? { serverBootId: this.serverBootId } : {})
-      };
-      writeSync(fd, JSON.stringify(content));
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    return true;
+    const content: LockContent = {
+      pid: this.pid,
+      nonce: this.nonce,
+      startedAt: new Date(this.now()).toISOString(),
+      ...(this.serverBootId !== undefined ? { serverBootId: this.serverBootId } : {})
+    };
+    return createExclusiveFile(this.path, JSON.stringify(content));
   }
 
   private readRaw(): string | null {
-    try {
-      return readFileSync(this.path, 'utf8');
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-      throw error;
-    }
+    return readIfExists(this.path);
   }
 
   private observe(): Observed {
@@ -362,38 +314,6 @@ export class WriterLock {
     // proceso abre una sola biblioteca por directorio.
     const samePidOutsideServer = owner === 'this-boot' && this.serverBootId === undefined && content.nonce !== this.nonce;
     return owner === 'stale' || samePidOutsideServer ? { kind: 'orphan', raw } : { kind: 'held', content, raw };
-  }
-
-  /** Retira el huérfano `raw` sin llevarse por error un bloqueo recién creado. */
-  private removeOrphan(raw: string): void {
-    const aside = `${this.path}.stale-${randomUUID()}`;
-    try {
-      renameSync(this.path, aside);
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return; // otra lo retiró
-      throw error;
-    }
-    let taken: string | null = null;
-    try {
-      taken = readFileSync(aside, 'utf8');
-    } catch {
-      taken = null;
-    }
-    if (taken !== raw) {
-      // Se llevó el bloqueo que otra instancia acababa de crear: se devuelve. `link`
-      // falla si ya hay otro fichero en su sitio; en ese caso, esa otra instancia verá
-      // en su `verify` que ya no es la dueña.
-      try {
-        linkSync(aside, this.path);
-      } catch {
-        // Ver arriba.
-      }
-    }
-    try {
-      unlinkSync(aside);
-    } catch {
-      // Nada que limpiar.
-    }
   }
 
   private installHooks(): void {

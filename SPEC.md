@@ -208,7 +208,7 @@ Reglas comunes:
 | `hebra_query_properties` (D23) | `filters?` (hasta 32, todos a la vez: `[{key, op, value?}]`), `folder?`, `subfolders?`, `sort?: {key?, direction?, empty?}`, `properties?` (hasta 32 claves), `limit` (1-100, def. 50), `cursor?`, `fields?` (subconjunto de `title`, `folderPath`, `properties`; `id` siempre) | `{notes: [{id, title, folderPath, properties: {clave: [valores]}}], nextCursor}`. `op`, los de `PropsFilterOp` del motor: `equals`, `not-equals`, `contains`, `not-contains`, `greater-than`, `greater-or-equal`, `less-than`, `less-or-equal` (con `value`; sin él, `invalid_input`), `exists` y `missing` (sin `value`). `equals` y `contains` no distinguen mayúsculas ASCII; las comparaciones son numéricas si los dos lados son números y por texto si no, así que valen para fechas ISO; `not-equals` y `not-contains` exigen que la nota tenga la propiedad; `null`, `~` y el valor vacío cuentan como sin valor. La clave `note.title` filtra por el título. `sort.key` ausente o `null`: por título; con clave, por su valor (`direction`, def. `ascending`; con varios valores, el menor o el mayor), y las notas sin ella, por título, al final o al principio (`empty`, def. `last`). `properties`: las claves cuyos valores devolver; ausente, las de `filters` y `sort`. Una clave sin valor sale `[]`. Sin `filters`, todas las notas. La página se corta antes de 100 000 caracteres, con `nextCursor`, y un cursor deja de valer si cambia el modo del orden de la clave (abajo). |
 | `hebra_list_folders` | `limit?` (1-500; sin él, todas), `cursor?` | `{folders: [{id, path, count}], nextCursor}` |
 | `hebra_links` | `id`, `limit?` (1-200; sin él, todo), `cursor?` | `{outgoing: [{ref, resolvedId?, title?}], backlinks: [{id, title}], nextCursor}` |
-| `hebra_create_note` | `body` (Markdown; el primer H1 es el título, como en Hebra; si existe, el `title:` del frontmatter manda sobre el H1), `folder?` (ruta existente; por defecto, la raíz). `body` ≤ `NOTE_BODY_MAX_BYTES` (2 MiB del sobre del relé menos 64 KiB y 28 bytes, en bytes del JSON) | `{id, title, folderPath}` |
+| `hebra_create_note` | `body` (Markdown; el primer H1 es el título, como en Hebra; si existe, el `title:` del frontmatter manda sobre el H1), `folder?` (ruta existente; por defecto, la raíz), `operationId?` (MCP-01, 20 dic 2026: el mismo registro que `hebra_append_to_note`; reintentar con el mismo no crea otra nota durante 24 h y devuelve la primera con `replayed: true`; con otra petición, `operation_id_reused`). `body` ≤ `NOTE_BODY_MAX_BYTES` (2 MiB del sobre del relé menos 64 KiB y 28 bytes, en bytes del JSON) | `{id, title, folderPath, replayed?}` |
 | `hebra_append_to_note` | `id`, `text` (≤ 1 MiB en bytes del JSON, `APPEND_TEXT_MAX_BYTES`; el cuerpo resultante ≤ `NOTE_BODY_MAX_BYTES`), `heading?` y `headingOccurrence?` (D11: con `heading`, el texto va al FINAL de ese apartado, subapartados incluidos; sin él, al final de la nota, como siempre), `operationId?` (≤ 200; opcional, 10 oct 2026, ampliación de D2 y D11) | `{id, outcome: "saved" \| "merged" \| "conflict_copy", copyId?, revision?, totalChars?, appended?: {chars, tail, line, heading?}, replayed?}`. Con `saved`, prueba de lo guardado leída del cuerpo guardado: `revision` (la nueva, válida como `expectedRevision`), `totalChars` (tamaño del cuerpo guardado) y `appended`: `chars` (tamaño del texto insertado), `tail` (sus últimos 200 caracteres como quedaron en la nota), `line` (línea, 1-based, donde empieza) y `heading` (el título del apartado, solo si se pidió). Con `conflict_copy` no hay prueba: el texto fue a la copia. Con `operationId`, un reintento con la misma petición (mismo `id`, `text`, `heading` y `headingOccurrence`) devuelve lo anotado en el registro con `replayed: true` y sin volver a escribir ni esperar ronda (una copia de conflicto de la ronda, también anotada); recuperado del estado `started`, sin `appended`. `merged` (D25): en una nota de ESPACIO que cambió desde la lectura, el texto añadido encajó y el motor lo guardó combinado con el actual en la misma nota, sin copia; `revision`, `totalChars` y `appended` son los de lo guardado. Si no encaja, `conflict_copy` como siempre. Errores nuevos: `heading_not_found`, `ambiguous_heading` (con `candidates`), `operation_id_reused` (mismo `operationId` con otra petición o de otra herramienta), y los de siempre (`not_found`, `note_locked`; `invalid_input` con un `operationId` vacío o de más de 200). |
 | `hebra_edit_note` | `id`, `edits: [{find, replace}]` (1-50; `find` no vacío; `find` + `replace` de todas ≤ 100 000 caracteres), `expectedRevision`, `operationId` (≤ 200) | `{id, outcome: "saved" \| "merged" \| "conflict_copy", revision?, totalChars?, applied?: [{chars, tail?, moved?}], copyId?, replayed?, sync, syncError?}`. Con `saved` (D11), prueba de lo guardado: `totalChars` (tamaño del cuerpo guardado) y `applied`, una entrada por sustitución en el orden de `edits`: `chars` (tamaño de su `replace`) y `tail` (sus últimos 200 caracteres leídos del cuerpo guardado); `moved: true` en lugar de `tail` si el reordenado de tareas desplazó la línea y el `replace` ya no está donde le tocaba. Un `replace` vacío da `{chars: 0, tail: ""}`. Con `conflict_copy`, sin prueba. `merged` (D25): en una nota de ESPACIO que otro miembro cambió desde la lectura, la edición encajó y el motor la guardó combinada con ese cambio en la misma nota, sin copia; el texto guardado no es el que calculó la herramienta, y `revision`, `totalChars` y `applied` son los de lo guardado; si no encaja, `conflict_copy`. Un reintento (`replayed`) devuelve lo que se guardó en el registro; una entrada anterior a D11 o recuperada del estado `started` no trae `applied`. Errores: `revision_conflict`, `no_match` / `ambiguous_match` / `overlapping_edits` (con `edit`: índice), `note_locked`, `operation_id_reused`, `not_found`. |
 | `hebra_replace_in_notes` (D14) | `mode` y los campos de ese modo (cualquier otro, o uno que falte, `invalid_input`). `simulate`: `pattern` y `regex?`/`caseSensitive?` (como `hebra_grep`), `replacement` (≤ 10 000; con `regex`, `$1`…`$99`, `$<nombre>`, `$&` y `$$`), ámbito `folder?`/`subfolders?`/`tag?` (como `hebra_grep`) e `ids?` (≤ 200), `maxNotes?` (1-200, def. 200), `limit?` (1-200, def. 50), `after?` (`continueAfter` de otra simulación). `preview`: `planId`, `cursor`, `limit?`. `apply`: `planId`, `operationId` (≤ 200). `undo`: `planId` | `simulate`/`preview`: `{mode, planId, expiresAt, notes: [{id, title, isConflictCopy, matches, changes: [{line, column, before, after}]}], nextCursor}` y, solo en `simulate`, `planNotes`, `planMatches` (de todo el plan), `cutoff` (`maxNotes`, `time`, `size` o `null`), `continueAfter` (o `null`) y `skipped?: [{id, title, reason: "too_large" \| "too_slow"}]`. `planId` `null` si no cambiaría ninguna nota. `changes`: las 3 primeras líneas que cambian, con la línea del cuerpo base, la columna de la primera diferencia y el texto antes y después (300 caracteres alrededor de esa columna). `apply`: `{mode, planId, complete, replayed?, undone?, notes: [{id, title, outcome: "applied" \| "already" \| "merged" \| "conflict_copy" \| "locked" \| "pending", revision?, totalChars?, bodySha256?, copyId?}], sync, syncError?}`; `complete` no cuenta lo pendiente que ya no es visible, y con `undone` (deshecho) es `true`. `undo`: `{mode, planId, complete, notes: [{id, title, outcome?: "restored" \| "already" \| "changed" \| "locked" \| "pending", revision?, totalChars?, bodySha256?, copyId?, copyOutcome?: "trashed" \| "already" \| "changed"}], sync, syncError?}`. Títulos cortados a 200 caracteres. `merged` (D25): una nota de ESPACIO que cambió entre simular y aplicar y cuyo resultado encajó con el cambio ajeno; se guardó combinada en la misma nota, así que lo guardado no es el cuerpo simulado (`revision`, `totalChars` y `bodySha256` son los de lo guardado); `undo` la devuelve al cuerpo previo a la combinación. Errores: `invalid_input`, `plan_not_found` (no existe, otra biblioteca u, en `preview` y `apply`, otra configuración de privados), `plan_expired` (la hora para aplicar o reanudar, o los 7 días para deshacer), `plan_already_applied` (otro `operationId`), `operation_id_reused` (el de otra escritura), `privacy_config_unresolved`. |
@@ -256,7 +256,7 @@ Anotaciones MCP (2 oct 2026, decision D8; 3 oct 2026, D9; 9 oct 2026, D10; 10 oc
 - **Escritura destructiva** (`destructiveHint: true`, `idempotentHint: true`; revisión de D15, decisión de la sesión principal): `hebra_replace_file_text` sobrescribe un fichero entero que Hebra no versiona, y la vuelta atrás solo vive 7 días en una tabla local de este dispositivo; repetirla con el mismo `operationId` no vuelve a escribir, y un contenido que el fichero ya tiene responde `already`. `hebra_edit_sheet` (D28, H-177) también lo es: sobrescribe celdas, y repetirla con el mismo `operationId` no vuelve a aplicar el lote. Cuando se registre `hebra_edit_presentation` (D28), lo será igual (`destructiveHint: true`, `idempotentHint: true`).
 - **Importar un Office** (D27): `hebra_import_office`, no destructiva e idempotente por su `operationId`. `convert-only` manda el original a la papelera, que se saca de allí con `hebra_restore_file` o desde Hebra.
 - **Crear una hoja de cálculo** (D28, H-177): `hebra_create_sheet`, no destructiva e idempotente (`destructiveHint: false`, `idempotentHint: true`): solo crea un `.ods` nuevo, y repetirla con el mismo `operationId` devuelve el mismo fichero (`already`).
-- **Escritura con consecuencias** (`destructiveHint: false`, `idempotentHint: false`): `hebra_create_note` y `hebra_append_to_note` (las escrituras iniciales, no idempotentes sin `operationId`; `hebra_append_to_note` lo admite opcional desde el 10 oct 2026, así que la anotación sigue siendo la del caso sin él).
+- **Escritura con consecuencias** (`destructiveHint: false`, `idempotentHint: false`): `hebra_create_note` y `hebra_append_to_note` (las escrituras iniciales, no idempotentes sin `operationId`; `hebra_append_to_note` lo admite opcional desde el 10 oct 2026 y `hebra_create_note` desde el 20 dic 2026 (MCP-01), así que la anotación sigue siendo la del caso sin él).
 - Todas `openWorldHint: false`.
 
 Paginación, campos y capacidades (30 sep 2026, «Recursos y escala»):
@@ -338,7 +338,7 @@ Un ID nuevo del JDex (D18, 19 oct 2026; `src/store/jd-new-id.ts`, `src/store/jd-
   `library.sqlite` (nace en 0600, creada con `open(…, 'wx', 0o600)`; no viaja por sync; `unpair` la borra con el directorio de datos): en
   la misma base, la escritura del plan subía `data_version` de la biblioteca, que es parte de
   la época de privacidad de la puerta final (§6.3), y una simulación pedida desde un lector
-  se repetía hasta responder el estado fresco. Valen una hora (`plan_expired`), se borran a
+  se repetía hasta agotar los intentos y responder `busy_retry`. Valen una hora (`plan_expired`), se borran a
   las 24 h y caben 50 (al pasar, cae el más antiguo); un plan es de una biblioteca y de la
   configuración de privados con que se simuló (`privacyFingerprint`; con otra,
   `plan_not_found`). La puerta borra el de una simulación que descarta.
@@ -389,8 +389,13 @@ Mover a un ID del JDex (D19, 19 oct 2026; `src/store/jd-move.ts`, `src/store/jd-
   `hebra_mcp_operations` (huella `["jdMove", modo, planId]`, la pieza como destino) y su
   `replayed` si lo que nombra sigue visible. Aplicar marca el plan como aplicado; desde ahí se
   guarda 7 días (`JD_MOVE_UNDO_RETENTION_MS`) y no cuenta para el tope de 50 sin aplicar. Un
-  plan aplicado solo se repite con el MISMO `operationId` (lo sirve el registro); con otro,
-  también tras deshacerlo, `plan_expired`. `hiddenOperationTarget` y la puerta final conocen
+  plan aplicado solo se repite con el MISMO `operationId` (lo sirve el registro; el registro se
+  abre en `started` tras mover y ANTES de marcar el plan; un reintento que lo encuentra en
+  `started` NO vuelve a llamar al motor en un `apply` (podría mover otra vez algo que se deshizo
+  después): marca el plan si faltaba, cierra el registro y responde lo movido como `alreadyDone`,
+  sin `created`/`existing`/`moved`, que se perdieron con el proceso. Un `undo` en `started` SÍ repite
+  el motor, que es idempotente y vuelve a saltar lo movido después (`not_where_left`), MCR-04); con otro, también tras
+  deshacerlo, `plan_expired`. `hiddenOperationTarget` y la puerta final conocen
   las carpetas, así que el `operationId` de un movimiento de carpeta reutilizado en otra
   escritura da `operation_id_reused`, como el de una nota o un fichero.
   Deshacer solo vale para un plan aplicado y con la misma configuración de privados con que
@@ -805,7 +810,7 @@ Detalle de las escrituras (D2):
     `operationId` el fichero, el hash y el TEXTO anterior (con su BOM), su tipo y el hash que
     escribió ese reemplazo (`next_sha256`, revisión M1), 7 días; como mucho 200 entradas y
     50 000 000 bytes (al guardar una que lo pasaría, caen las más antiguas, nunca la que se
-    acaba de guardar); se purga al empezar cada reemplazo. `undoOperationId` escribe ese texto
+    acaba de guardar; la descripción de la herramienta y `errores.md` dicen estos topes, porque una entrada recortada por ellos responde igual que una caducada: `invalid_input` sin escribir, MCP-03); se purga al empezar cada reemplazo. `undoOperationId` escribe ese texto
     como un reemplazo más (con su `expectedSha256`, su `operationId` y su propia entrada, así
     que también se deshace), solo si el fichero sigue con `next_sha256`: si alguien lo cambió
     después, `file_changed`, y lo de después no se pisa. `next_sha256` se guarda antes de
@@ -1286,14 +1291,20 @@ El dispositivo acumula tres secretos:
   5. Si algo no se cumple en una LECTURA, no se poda la respuesta (podar dejaba huecos en
      cursores, recuentos y resoluciones calculados con ello): se REPITE la llamada entera, también
      si dio un error, con un filtro y una época nuevos, hasta 3 veces (`GATE_ATTEMPTS`). Si la
-     tercera tampoco pasa, sale el estado fresco que declara la
-     herramienta: una lista vacía y sin cursor en las listas y búsquedas, un plan vacío o una
-     página vacía en `hebra_replace_in_notes`, y `not_found` en lo demás; nunca lo que se leyó. El
-     estado fresco es indistinguible del final real de una lista (o de un plan sin notas): a
-     propósito no lleva ninguna marca, porque esa marca diría que algo cambió en mitad de la
-     llamada, quizá algo oculto (revisión independiente, punto 6). Coste asumido: una nota visible
-     que se edita varias veces seguidas justo mientras se lee puede responder `not_found` o faltar
-     de una lista (la siguiente llamada la trae). Una simulación repetida borra el plan del
+     tercera tampoco pasa, sale `busy_retry` (MCR-01, 20 dic 2026) si ese último intento falló
+     porque la época o la configuración CAMBIARON durante la llamada: un error reintentable, con
+     `retryAfterSeconds` constante (2) como único campo y el MISMO para toda herramienta, entrada y
+     estado (una nota visible, una oculta, una inexistente), así que no dice nada de lo oculto;
+     nunca lo que se leyó. Si el último intento falló SIN cambio de época ni de configuración, lo
+     que la respuesta nombra no se ve de forma estable y sale `not_found`: `busy_retry` nunca es un
+     error fijo ligado a algo oculto. Antes salía un estado
+     fresco (lista vacía, plan vacío o `not_found`), indistinguible del final real de una lista:
+     un agente podía concluir que una nota no existía y crearla duplicada. Lo único que revela
+     `busy_retry` es que la biblioteca cambió tres veces seguidas durante la llamada, algo que el
+     agente ya podía medir por la latencia de las repeticiones y que no depende de qué cambió ni
+     de si fue algo oculto. La garantía no cambia: no sale ni se poda nada de lo que se leyó con
+     un filtro viejo; solo cambia lo que ve el agente cuando no hay respuesta que dar. La
+     siguiente llamada, con la biblioteca quieta, la trae. Una simulación repetida borra el plan del
      intento descartado (nadie vio su `planId`) y su log `replace.batch` solo sale del intento que
      se responde.
   Los cursores solo llevan posiciones de lo devuelto, que la puerta juzga con todo lo demás: el de
@@ -1319,7 +1330,7 @@ El dispositivo acumula tres secretos:
   tiempo): sin escrituras, ninguna repetición; con una escritura por segundo, se repitieron una
   vez 6 de 300 `hebra_read_note` y 9 de 300 `hebra_search`, sin ningún estado fresco; con una
   escritura cada 20 ms (más de una por llamada) o en cada lectura, todas se repitieron tres veces
-  y las 300 acabaron en el estado fresco (`not_found`, lista vacía). Es el coste de cerrar por
+  y las 300 acabaron en el estado fresco (`not_found` o lista vacía en la medición de entonces; hoy `busy_retry`). Es el coste de cerrar por
   defecto: mientras alguien escribe sin parar más deprisa de lo que dura una llamada, las
   lecturas no responden; con las rondas de sync de verdad (de una en una, separadas por
   segundos) es una repetición de vez en cuando. **Coste medido** (11 oct 2026, este Mac, Node 24, biblioteca sintética de
@@ -1828,8 +1839,8 @@ El dispositivo acumula tres secretos:
     hace casar por ningún camino (lo quita la herramienta).
   - **La puerta final** juzga todas las visibles (de ellas sale el orden, los recuentos y si hay
     cursor) y, con su sello, cada nota devuelta y su carpeta; si algo cambia a mitad, repite la llamada
-    (`hebra_query_properties`, `notes: []`; `hebra_list_properties`, `keys: []` o `values: []`, en el
-    estado fresco).
+    y, agotados los intentos, responde `busy_retry` o `not_found` (§6.3, punto 5), nunca una
+    lista o un recuento vacíos.
 - **Cerrado ante la duda**: si una carpeta de `privateFolders` no existe (renombrada o borrada), el
   servidor responde a toda herramienta con `privacy_config_unresolved` hasta que se corrija la
   configuración. Lo mismo si `config.json` cambió con el proceso en marcha y ya no se puede leer o
@@ -2145,7 +2156,10 @@ Comando `hebra-mcp pair`, interactivo en terminal:
     ejecutarla antes de morir: el lector no la repite (duplicaría el texto). Intenta el relevo para
     la siguiente y responde `busy_other_instance`. Una edición se puede reintentar con el mismo
     `operationId` sin duplicar (§5), y un `hebra_append_to_note` también si lleva `operationId`
-    (10 oct 2026): el registro vive en la SQLite compartida, así que lo sirve el escritor que lo
+    (10 oct 2026), igual que `hebra_create_note` (MCP-01, 20 dic 2026; con el registro en `started`, si
+    la nota tiene cuerpo es la creada aunque cambiara después, y si está vacía se guarda en ella en
+    vez de crear otra; solo el corte entre `noteCreate` y abrir el registro no deja rastro: el
+    reintento crea otra nota y la vacía queda huérfana, límite aceptado): el registro vive en la SQLite compartida, así que lo sirve el escritor que lo
     guardó o el que tomó el relevo. La respuesta de `appendToNote` devuelve el `operationId`
     que atendió; si el lector lo mandó y no vuelve (un escritor de una versión anterior, que lo
     ignora), registra `forward.operation_id_ignored` (sin texto ni id de nota) y responde lo
@@ -2326,6 +2340,12 @@ Diseño del 26 sep 2026 medido sobre hebra-mcp `5290cd1`, lumbre-mcp `186baec` y
   una introspección de `/mcp` que solo discrepa en la fecha da 503 y no corta la familia.
   Si la escritura falla después de renovar, la familia queda con la fecha vieja y la
   introspección siguiente la corta (cerrado ante la duda).
+  **Respuesta perdida de una renovación (MCP-02, 20 dic 2026, no se reentrega).** Si la respuesta
+  de una renovación se pierde, el reintento con el refresh viejo da `invalid_grant` dentro de los
+  30 s (sin revocar) y, pasados, revoca la familia: hay que volver a autorizar. No se reentrega el
+  par emitido porque debilita la detección de robo (un refresh robado presentado antes que el
+  legítimo dejaría de detectarse, y después recibiría el par vigente). El fallo original no se
+  reprodujo con un cliente real. La decisión de cambiarlo es de David.
 - El origen de Lumbre es `LUMBRE_APP_ORIGIN` (H36; por defecto `https://app.lumbre.pro`),
   validado como `HEBRA_MCP_PUBLIC_URL`: destino del backchannel y único origen admitido en
   la URL de consentimiento que devuelve `/requests`. Otro origen da 503 sin redirigir.
@@ -2836,6 +2856,8 @@ cambie algo (cliente desfasado, credencial revocada). No guarda títulos, `sub`,
 Un fichero ilegible no impide arrancar: se trata como vacío y se registra; las escrituras siguen en
 cada SQLite y suben al volver a abrirla. Los temporales que deje un corte se borran al abrir la lista.
 
+La anotación de una biblioteca la hace la primera escritura tras abrirla (en `afterWrite`, tras confirmar en SQLite). Si el proceso muere entre una cosa y otra (una ventana de milisegundos), la escritura sigue en la SQLite: al abrir como escritor, `LibraryInstance` mira las subidas sin hacer y, si las hay, anota la biblioteca antes de arrancar la ronda (MCR-02), para que otra muerte antes de subirlas no las deje sin nombrar. Con la cuenta sin abrir de nuevo no hay quien las suba: es el límite que se acepta, porque anotar en `writeExclusive`, antes de escribir, también anotaría turnos que no escriben (lecturas con guardia, vistas previas, el mantenimiento al abrir y el cierre) y rompe «sin escribir no se anota» (`forward.office-source`, `pending-sweep`, `pending-uploads`): la anotación de más se limpia sola, pero esos turnos dejarían la lista tocada sin haber escrito nada.
+
 - El barrido recorre las entradas de una en una, a propósito: abrir una biblioteca cuesta memoria y
   el barrido no compite con las peticiones por ella. Cada elemento tiene 90 s; pasado el plazo se
   sigue con el siguiente y ese no se repite hasta que termine.
@@ -2953,6 +2975,7 @@ de su límite por defecto).
 |---|---|
 | `pending_sweep.round` | Una pasada del barrido que hizo algo; lleva los recuentos (`uploaded`, `kept`, `dropped`, `skipped`, retiradas y diarios). En reposo no sale nada |
 | `pending_sweep.element` | Un elemento del barrido falló, con `code` |
+| `pending_sweep.dropped` | El barrido olvidó las subidas pendientes de una biblioteca (MCR-03), con `reason` (`space_revoked`: el espacio ya no es de la persona; `account_inactive`: la cuenta se retiró) y `scope` (`personal` o `space`). Sin ids de cuenta ni de espacio. Lo escrito en local no se borra: solo deja de subirse |
 | `pending_uploads.read` | `pending-uploads-v1.json` es ilegible o inválido (`result: invalid`) y se trata como vacío |
 | `pending_uploads.write` | No se pudo guardar la lista (`result: failed`); se reintenta en el barrido siguiente |
 | `sync.close_round` | La ronda final al cerrar un contexto con subidas pendientes: `result` (`skipped`, `timeout` o el de la ronda) y `pending` |
@@ -3352,7 +3375,13 @@ de Hebra (`docs/sondas/opcion-d-contrato.md`, en `59b5d403`) y de la aceptación
 - Las `ruta` de los JSON se normalizan al leerlas (`\` → `/`, NFC). Una absoluta (también `C:`),
   con `..`, dentro de `.hebra-d` o sin `.md` es «base dañada»: ni se lee ni se escribe fuera de la
   carpeta (`safeRuta`, `src/workdir/layout.ts`).
-- `cerrojo`: `checkout`, `apply` y `undo` lo crean en exclusiva con su PID y lo quitan al acabar.
+- `cerrojo`: `checkout`, `apply` y `undo` lo crean con su PID y lo quitan al acabar. Se crea
+  en exclusiva con `open(…, 'wx')`, que funciona también en exFAT (la pieza común con
+  `writer.lock` es `src/lock/exclusive-file.ts`). Un fichero ilegible o vacío es de quien lo está
+  escribiendo hasta pasados 10 s. Uno de un proceso muerto se aparta con `rename` y solo se borra
+  si es el que se juzgó obsoleto; si ya no está, se reintenta sin apartar nada, y si otro proceso
+  lo cambió entre medias se devuelve a su sitio y la orden responde que otro proceso la está usando, con su PID si se lee (MCR-05); solo si tras tres intentos sigue cambiando responde «repite la orden». Un
+  PID reutilizado por otro proceso hace que el cerrojo parezca vivo hasta que este termine.
   Una segunda orden sobre la misma carpeta sale con 2 y lo dice; uno de un proceso muerto se
   retira. `status`, `diff` y `apply --simular` no lo toman (no escriben).
 - Las bases no terminan en `.md` (un `**/*.md` no las toca) y se comprueban contra su `sha`: una

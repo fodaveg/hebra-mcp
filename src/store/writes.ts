@@ -272,6 +272,10 @@ export interface CreateNoteInput {
   body: string;
   /** Carpeta existente; `null`/ausente = la raíz. */
   folderId?: string | null;
+  /** Idempotencia opcional (MCP-01, 20 dic 2026), con el MISMO registro que `appendToNote`:
+   *  reintentar con el mismo id y la misma petición no crea otra nota y devuelve la
+   *  primera (`replayed`). Sin él, cada llamada crea una, como siempre. */
+  operationId?: string;
   /** Igual que `EditNoteInput.privacy`: la configuración de quien pide, aplicada dentro
    *  del turno de la escritura. */
   privacy: PrivacyConfig;
@@ -281,6 +285,8 @@ export interface CreateNoteResult {
   id: string;
   title: string;
   folderId: string;
+  /** Reintento con el mismo `operationId`: la nota que se creó la primera vez. */
+  replayed?: true;
 }
 
 export interface AppendToNoteInput {
@@ -793,6 +799,105 @@ function appendFingerprint(input: AppendToNoteInput): string {
   );
 }
 
+/** Igual que `appendFingerprint` (mismo registro): la carpeta va en la huella, porque el
+ *  mismo cuerpo en otra carpeta es otra petición. */
+function createFingerprint(input: CreateNoteInput): string {
+  return sha256Hex(JSON.stringify(['createNote', input.body, input.folderId ?? ROOT_FOLDER_ID]));
+}
+
+/** La operación idempotente de una creación: el `operationId` y la huella de su petición. */
+interface CreateClaim {
+  operationId: string;
+  fingerprint: string;
+}
+
+/** Cómo sigue una creación con registro previo (MCP-01): devolver la nota ya creada, o
+ *  guardar en la que quedó vacía. Sin registro aprovechable (`null`), se crea de nuevo. */
+type CreateResume = { kind: 'replay'; result: CreateNoteResult } | { kind: 'fill'; note: NoteRow };
+
+/**
+ * Lo que `createNote` hace con el registro de su `operationId`. `done`: devuelve la nota creada.
+ * `started` (el proceso murió después de `noteCreate`): si la nota tiene cuerpo es la creada,
+ * aunque cambiara desde entonces (se cierra el registro y se devuelve); si sigue vacía, se
+ * guarda en ella en vez de crear otra, como los adjuntos. Una nota que ya no se ve es
+ * `not_found`, y una de la papelera `note_not_found`, como en `appendToNote`: nunca se devuelve
+ * el id de algo que el agente no puede ver. El corte entre `noteCreate` y `begin` no deja
+ * registro: el reintento crea otra nota y la vacía queda huérfana (límite conocido, SPEC.md).
+ */
+async function resumeCreate(
+  store: NoteWriteStore,
+  input: CreateNoteInput,
+  claim: CreateClaim,
+  now: number
+): Promise<CreateResume | null> {
+  const filter = privacyInTurnFor(store, input.privacy, []);
+  const previous = priorOperation(
+    store.operations,
+    claim.operationId,
+    claim.fingerprint,
+    now,
+    hiddenOperationTarget(store, filter, input.privacy)
+  );
+  if (!previous) return null;
+  const note = await store.noteRead(previous.noteId);
+  if (!note || note.trashedAt !== null) throw new LibraryError('note_not_found');
+  // También para rellenar: no se escribe en una nota que ya está oculta.
+  if (privacyInTurnFor(store, input.privacy, [note.id]).isHiddenNote(note.id)) {
+    throw writeRejected('not_found');
+  }
+  if (previous.state === 'started' && note.body === '') return { kind: 'fill', note };
+  const created = { id: note.id, title: note.title, folderId: note.folderId };
+  if (previous.state === 'started') store.operations.finish(claim.operationId, created);
+  return { kind: 'replay', result: { ...created, replayed: true } };
+}
+
+/** Las comprobaciones de una creación, dentro del turno; la carpeta y lo derivado del cuerpo. */
+function checkCreateInput(store: NoteWriteStore, input: CreateNoteInput) {
+  // Antes de `noteCreate`, que confirma su propia transacción: si `noteSave` fallara
+  // después (`invalid_locked_body`), quedaría una nota vacía huérfana; y con una
+  // cabecera v1 válida, una nota «bloqueada» con lo que el agente escribió. El MCP
+  // nunca crea notas bloqueadas.
+  if (input.body.startsWith(LOCKED_BODY_PREFIX)) throw writeRejected('invalid_input');
+  requireNoteBodyFits(input.body);
+  // Solo carpetas y configuración: no juzga ninguna nota (A8).
+  const filter = privacyInTurnFor(store, input.privacy, []);
+  const folderId = input.folderId ?? ROOT_FOLDER_ID;
+  if (!filter.folderExists(folderId) || filter.isFolderHidden(folderId)) throw writeRejected('not_found');
+  const derived = deriveNote(input.body);
+  if (filter.hidesAnyTag((derived.tags ?? []).map(({ tag }) => tag))) throw writeRejected('not_found');
+  return { folderId, derived };
+}
+
+/** Un turno de `createNote`: reanuda, o crea la nota y guarda su cuerpo. */
+async function createInTurn(
+  store: NoteWriteStore,
+  input: CreateNoteInput,
+  claim: CreateClaim | null
+): Promise<CreateNoteResult> {
+  const now = Date.now();
+  const resumed = claim ? await resumeCreate(store, input, claim, now) : null;
+  if (resumed?.kind === 'replay') return resumed.result;
+  const { folderId, derived } = checkCreateInput(store, input);
+  const note = resumed?.note ?? (await store.noteCreate(folderId));
+  if (claim) {
+    store.operations.begin({
+      operationId: claim.operationId,
+      fingerprint: claim.fingerprint,
+      noteId: note.id,
+      targetBodySha256: sha256Hex(input.body),
+      now
+    });
+  }
+  const saved = await store.noteSave(saveInputFor(note, input.body, note, derived));
+  // Recién creada, nadie más la conoce: `redirected` aquí sería un fallo del motor,
+  // no un conflicto. Se devuelve igual el id donde quedó el texto.
+  const id = saved.outcome === 'redirected' ? saved.redirectedTo : note.id;
+  const row = await store.noteRead(id);
+  const created = { id, title: row?.title ?? '', folderId: row?.folderId ?? note.folderId };
+  if (claim) store.operations.finish(claim.operationId, created);
+  return created;
+}
+
 /**
  * Primer paso de toda escritura con `operationId` (`editNote`, `restoreVersion`,
  * `addAttachment` y, desde el 10 oct 2026, `appendToNote`), dentro del turno: purga lo
@@ -1024,34 +1129,20 @@ export class NoteWriter {
    * carpeta tiene que existir y ser visible, y el cuerpo no puede llevar una etiqueta
    * privada (decisión 4 de David, 28 sep 2026: el MCP no le pone una etiqueta privada a
    * ninguna nota). Si no, `not_found` sin crear nada.
+   *
+   * Con `operationId` (MCP-01, 20 dic 2026), el mismo registro que `appendToNote`: el mismo
+   * id con otra petición, `operation_id_reused`; con la misma, si ya se creó se devuelve esa
+   * nota con `replayed` sin crear otra ni pedir ronda (`resumeCreate`). El registro se abre tras
+   * `noteCreate` (necesita el id de la nota) y antes de `noteSave`.
    */
   async createNote(input: CreateNoteInput): Promise<CreateNoteResult> {
-    const result = await this.target.writeExclusive(async (store) => {
-      // Antes de `noteCreate`, que confirma su propia transacción: si `noteSave` fallara
-      // después (`invalid_locked_body`), quedaría una nota vacía huérfana; y con una
-      // cabecera v1 válida, una nota «bloqueada» con lo que el agente escribió. El MCP
-      // nunca crea notas bloqueadas.
-      if (input.body.startsWith(LOCKED_BODY_PREFIX)) throw writeRejected('invalid_input');
-      requireNoteBodyFits(input.body);
-      // Solo carpetas y configuración: no juzga ninguna nota (A8).
-      const filter = privacyInTurnFor(store, input.privacy, []);
-      const folderId = input.folderId ?? ROOT_FOLDER_ID;
-      if (!filter.folderExists(folderId) || filter.isFolderHidden(folderId)) {
-        throw writeRejected('not_found');
-      }
-      const derived = deriveNote(input.body);
-      if (filter.hidesAnyTag((derived.tags ?? []).map(({ tag }) => tag))) {
-        throw writeRejected('not_found');
-      }
-      const note = await store.noteCreate(folderId);
-      const saved = await store.noteSave(saveInputFor(note, input.body, note, derived));
-      // Recién creada, nadie más la conoce: `redirected` aquí sería un fallo del motor,
-      // no un conflicto. Se devuelve igual el id donde quedó el texto.
-      const id = saved.outcome === 'redirected' ? saved.redirectedTo : note.id;
-      const row = await store.noteRead(id);
-      return { id, title: row?.title ?? '', folderId: row?.folderId ?? note.folderId };
-    });
-    this.written();
+    const claim: CreateClaim | null =
+      input.operationId === undefined
+        ? null
+        : { operationId: input.operationId, fingerprint: createFingerprint(input) };
+    const result = await this.target.writeExclusive((store) => createInTurn(store, input, claim));
+    // Un reintento servido por el registro no creó nada: ni ronda que pedir.
+    if (result.replayed !== true) this.written();
     return result;
   }
 

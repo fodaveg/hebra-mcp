@@ -315,6 +315,26 @@ async function simulate(
 }
 
 /**
+ * Lo que responde un reintento cuyo registro quedó en `started` (MCR-04): el proceso murió
+ * tras mover y antes de cerrarlo. NO se llama otra vez al motor: lo movido ya está hecho, o se
+ * deshizo después, y volver a moverlo sería deshacer lo que el agente ya deshizo. Se marca el
+ * plan si faltaba y toda pieza va a `alreadyDone`; lo que creó o movió el proceso muerto no se
+ * conserva, así que `created`, `existing` y `moved` van vacíos. Solo `apply`: un `undo` repite el
+ * motor, que es idempotente y sabe qué piezas salta (`not_where_left`), dato que no se conserva.
+ */
+function resumedReport(
+  store: NoteWriteStore,
+  planId: string,
+  plan: MovePlan,
+  appliedAt: number | null,
+  now: number
+): JdMoveApplyReport {
+  const items = plan.moves.map(itemOf);
+  if (appliedAt === null) store.jdPlans.markApplied(planId, now);
+  return { mode: 'apply', planId: planId, id: plan.id, created: [], existing: [], moved: [], alreadyDone: items };
+}
+
+/**
  * Simular, aplicar, deshacer o descartar (ver la cabecera). `onWritten` pide la ronda de
  * después si se movió o se creó algo, también si el turno se cortó a mitad; `hooks`, solo en
  * los tests. `written`, los ids de lo que cambió (para el estado de sync).
@@ -388,17 +408,31 @@ export async function runJdMove(
         throw writeRejected('plan_not_found');
       }
       const plan = record.plan;
+      if (previous?.state === 'started' && request.mode === 'apply') {
+        const resumed = resumedReport(store, request.planId, plan, record.appliedAt, now);
+        log.finish(request.operationId, resumed);
+        return { result: resumed, wrote: false };
+      }
       const movePort = new JdMovePort(store, request.privacy, { jdexFolderId: plan.resolved.jdex.id });
       port = movePort;
       const enginePort = hooks.port ? hooks.port(movePort) : movePort;
       const piece = plan.moves[0]!;
+      // Tras mover y ANTES de marcar el plan (MCR-04): si el proceso muere entre una cosa y
+      // otra, el reintento con el mismo `operationId` encuentra el registro en `started` y se
+      // cierra sin volver a llamar al motor (`resumedReport`). Con un rechazo del motor no se
+      // abre: no deja registro.
+      const beginOperation = (): void =>
+        log.begin({ operationId: request.operationId, fingerprint, noteId: piece.id, targetBodySha256: '', now });
       let report: JdMoveApplyReport | JdMoveUndoReport;
       if (request.mode === 'apply') {
-        // Un plan ya aplicado solo se repite con el MISMO `operationId` (lo sirve el registro,
-        // arriba): con otro, aunque se haya deshecho, `plan_expired`. Sin aplicar, la hora.
-        if (record.appliedAt !== null || now - record.createdAt > JD_PLAN_APPLY_TTL_MS) throw writeRejected('plan_expired');
+        // Un plan ya aplicado solo se repite con el MISMO `operationId`: con otro, aunque se
+        // haya deshecho, `plan_expired`. El mismo lo sirve el registro (arriba) si llegó a
+        // `done`, y `resumedReport` si se quedó en `started`. Sin aplicar, la hora.
+        const spent = record.appliedAt !== null || now - record.createdAt > JD_PLAN_APPLY_TTL_MS;
+        if (spent) throw writeRejected('plan_expired');
         const outcome = await applyMovePlan(enginePort, plan);
         if (!outcome.ok) throw jdRejected(outcome.code);
+        beginOperation();
         store.jdPlans.markApplied(request.planId, now);
         report = {
           mode: 'apply',
@@ -418,6 +452,7 @@ export async function runJdMove(
         }
         const outcome = await applyUndoMovePlan(enginePort, planUndoMove(plan));
         if (!outcome.ok) throw jdRejected(outcome.code);
+        beginOperation();
         report = {
           mode: 'undo',
           planId: request.planId,
@@ -427,7 +462,6 @@ export async function runJdMove(
         };
         for (const item of outcome.value.restored) written.push({ kind: item.kind, id: item.id });
       }
-      log.begin({ operationId: request.operationId, fingerprint, noteId: piece.id, targetBodySha256: '', now });
       log.finish(request.operationId, report);
       return { result: report, wrote: written.length > 0 };
     });

@@ -569,16 +569,24 @@ export class PendingSweep {
   }
 
   /**
+   * Olvida las subidas pendientes de `entry` y deja constancia en el log (MCR-03): sin ella, la
+   * escritura de un espacio cuya concesión se retiró antes de subirla desaparecería sin rastro.
+   * Solo el motivo, nunca ids de cuenta ni de espacio (SPEC.md §6.4).
+   */
+  private async drop(entry: PendingUploadEntry, reason: 'account_inactive' | 'space_revoked'): Promise<'dropped'> {
+    await this.options.list.remove(entry);
+    logEvent({ event: 'pending_sweep.dropped', reason, scope: entry.space === null ? 'personal' : 'space' });
+    return 'dropped';
+  }
+
+  /**
    * `dropped` si la entrada ya no tiene sentido; `tried` si se intentó, sea cual sea el final;
    * `busy` si no se pudo concluir sin pisar a otro (una persona la abrió, o hay una renovación).
    */
   private async retryUpload(entry: PendingUploadEntry): Promise<'dropped' | 'tried' | 'busy'> {
     const { list, withAccountContext, accountActive } = this.options;
     const ref: AccountRef = { id: entry.account, generation: entry.generation };
-    if (!accountActive(ref)) {
-      await list.remove(entry);
-      return 'dropped';
-    }
+    if (!accountActive(ref)) return this.drop(entry, 'account_inactive');
     let state: UploadLedgerState | 'denied';
     try {
       state = await withAccountContext(ref, async (ctx) => {
@@ -594,13 +602,9 @@ export class PendingSweep {
       // Una renovación empezada a mitad del intento sube la generación: la cuenta sigue y sus
       // subidas también. El barrido siguiente sigue la entrada a la generación nueva.
       if (this.options.currentRef?.(entry.account)) return 'busy';
-      await list.remove(entry);
-      return 'dropped';
+      return this.drop(entry, 'account_inactive');
     }
-    if (state === 'denied') {
-      await list.remove(entry);
-      return 'dropped';
-    }
+    if (state === 'denied') return this.drop(entry, 'space_revoked');
     // Con la biblioteca abierta por alguien (una persona llegó mientras tanto), la lista es suya:
     // su `settleUploads` la deja bien al cerrar, y tocarla aquí pisaría una anotación con
     // subidas pendientes. La comprobación y el cambio de `list` van en el mismo turno, sin hueco.

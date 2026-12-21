@@ -33,29 +33,20 @@ import {
   existsSync,
   mkdirSync,
   readdirSync,
-  readFileSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync
 } from 'node:fs';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { readIfExists } from '../lock/exclusive-file';
+import { tryAcquireLockFile } from './lock-file';
 import { pathKey } from './names';
 
 export const META_DIR = '.hebra-d';
 export const CHECKOUT_FILE = 'checkout.json';
 export const LAYOUT_VERSION = 1;
 export const LOCK_FILE = 'cerrojo';
-
-/** ¿Vive el proceso? `EPERM` es que vive y es de otro usuario. */
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
-}
 
 /** Marca de conflicto de una nota sacada: no se vuelve a devolver hasta otro `checkout`. */
 export type ConflictMark =
@@ -115,15 +106,6 @@ export function writeAtomic(file: string, content: string): void {
   const temp = `${file}.tmp-${process.pid}-${randomBytes(4).toString('hex')}`;
   writeFileSync(temp, content, 'utf8');
   renameSync(temp, file);
-}
-
-function readIfExists(file: string): string | null {
-  try {
-    return readFileSync(file, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
 }
 
 /** Nombre de fichero para un id de nota: tal cual si es un UUID o parecido; si no, en
@@ -249,41 +231,19 @@ export class Workdir {
 
   /**
    * Cerrojo de la carpeta de trabajo (`.hebra-d/cerrojo`): `checkout`, `apply` y `undo`
-   * escriben en ella y no pueden ir a la vez. Se crea en exclusiva (`wx`) con el PID; uno
-   * de un proceso que ya no vive se retira. Devuelve con qué soltarlo (también se suelta
-   * al salir el proceso).
+   * escriben en ella y no pueden ir a la vez. Se crea en exclusiva (`wx`), con el PID; uno
+   * de un proceso que ya no vive se retira sin llevarse el de otro (`./lock-file.ts`).
+   * Devuelve con qué soltarlo (también se suelta al salir el proceso).
    */
   acquireLock(): () => void {
     mkdirSync(this.metaDir, { recursive: true });
     const token = randomBytes(8).toString('hex');
     const content = JSON.stringify({ pid: process.pid, token, en: new Date().toISOString() });
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        writeFileSync(this.lockPath, content, { encoding: 'utf8', flag: 'wx' });
-        const release = (): void => {
-          process.removeListener('exit', release);
-          if (readIfExists(this.lockPath) === content) rmSync(this.lockPath, { force: true });
-        };
-        process.once('exit', release);
-        return release;
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
-      }
-      const held = readIfExists(this.lockPath);
-      let pid: number | null = null;
-      try {
-        const parsed = JSON.parse(held ?? 'null') as { pid?: unknown } | null;
-        pid = typeof parsed?.pid === 'number' ? parsed.pid : null;
-      } catch {
-        pid = null;
-      }
-      if (pid !== null && processAlive(pid)) {
-        throw new WorkdirError(
-          `otra orden está usando esta carpeta de trabajo (proceso ${pid}): espera a que termine y repite`
-        );
-      }
-      // De un proceso muerto (o ilegible): se retira y se vuelve a intentar una vez.
-      rmSync(this.lockPath, { force: true });
+    const outcome = tryAcquireLockFile(this.lockPath, content);
+    if (outcome.kind === 'taken') return outcome.release;
+    if (outcome.kind === 'busy') {
+      const who = outcome.pid === null ? 'otro proceso' : `proceso ${outcome.pid}`;
+      throw new WorkdirError(`otra orden está usando esta carpeta de trabajo (${who}): espera a que termine y repite`);
     }
     throw new WorkdirError('no se pudo tomar el cerrojo de la carpeta de trabajo: repite la orden');
   }

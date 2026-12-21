@@ -518,6 +518,21 @@ describe('herramientas MCP por espacio', () => {
     expect(text(result)).not.toContain('Equipo');
   });
 
+  it('JDex rechaza shared antes de abrir el espacio (MCR-06)', async () => {
+    await grant();
+    const resolve = vi.spyOn(served.ctx.spaces!, 'resolve');
+    const calls: Array<[string, Record<string, unknown>]> = [
+      ['hebra_jd_audit', {}],
+      ['hebra_jd_new_id', { mode: 'simulate', category: '21', title: 'x' }],
+      ['hebra_jd_move', { mode: 'simulate', kind: 'note', id: NOTE, toId: '21.01' }]
+    ];
+    for (const [tool, args] of calls) {
+      expect(text(await call(tool, { ...args, space: SPACE })), tool).toContain('space_not_supported');
+    }
+    expect(resolve).not.toHaveBeenCalled();
+    resolve.mockRestore();
+  });
+
   it('JDex rechaza shared y una copia de SQLite no abre en workdir ni como biblioteca personal', async () => {
     await grant();
     await served.ctx.spaces!.resolve(SPACE);
