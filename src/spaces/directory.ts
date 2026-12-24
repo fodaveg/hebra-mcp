@@ -42,6 +42,10 @@ function retryAfterSeconds(response: Response): number | undefined {
   return Number.isSafeInteger(seconds) ? seconds : undefined;
 }
 
+/** `include=visibility` (D31): el relé solo añade el campo a quien lo pide, porque un hebra-mcp
+ *  anterior rechaza el directorio entero si trae uno de más. */
+const DIRECTORY_PATH = '/api/integrations/hebra/agent-directory?include=visibility';
+
 /**
  * `GET /agent-directory` con el token de lectura de ESTA credencial. Un 401 se trata como la
  * credencial en el catálogo (`space_access_denied`). Todo lo demás que no sea un directorio
@@ -56,7 +60,7 @@ export async function fetchAgentDirectory(
   const { apiOrigin, readToken } = device.paired.connection;
   let response: Response;
   try {
-    response = await fetcher(`${apiOrigin}/api/integrations/hebra/agent-directory`, {
+    response = await fetcher(`${apiOrigin}${DIRECTORY_PATH}`, {
       method: 'GET',
       redirect: 'error',
       cache: 'no-store',

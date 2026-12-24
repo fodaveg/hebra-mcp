@@ -35,7 +35,7 @@ const ORG_B = 'b'.repeat(64);
 const OTHER_ACCOUNT = 'c'.repeat(64);
 const ORG_NAME = 'Organización reservada';
 const MEMBER_NAME = 'Persona reservada';
-const DIRECTORY_URL = `${LUMBRE}/api/integrations/hebra/agent-directory`;
+const DIRECTORY_URL = `${LUMBRE}/api/integrations/hebra/agent-directory?include=visibility`;
 
 interface Reply {
   status: number;
@@ -350,6 +350,19 @@ describe('DTO cerrado', () => {
 
   it('acepta el DTO acordado', () => {
     expect(parses(base())).toBe(true);
+  });
+
+  it.each([[undefined, 'restricted'], ['restricted', 'restricted'], ['pública', 'restricted'], ['organization', 'organization']])(
+    'visibility %s en un espacio de organización cuenta como %s', (sent, read) => {
+      const directory = base();
+      Object.assign(directory.organizations[0]!.spaces[0]!, sent === undefined ? {} : { visibility: sent });
+      expect(agentDirectorySchema.parse(directory).organizations[0]!.spaces[0]!.visibility).toBe(read);
+    });
+
+  it('un espacio suelto no admite visibility: diría que es de una organización', () => {
+    const directory = base();
+    Object.assign(directory.spaces[0]!, { visibility: 'organization' });
+    expect(parses(directory)).toBe(false);
   });
 
   it.each<[string, (d: ReturnType<typeof base>) => void]>([

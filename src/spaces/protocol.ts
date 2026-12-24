@@ -63,6 +63,14 @@ const directoryRole = z
 const directorySpaceSchema = z
   .object({ spaceId: uuid, name: directoryName.nullable(), granted: z.boolean() })
   .strict();
+/** Quién puede leer un espacio de una organización (D31): toda ella o solo sus miembros. Sin el
+ *  campo (un relé que aún no lo publica) o con un valor desconocido, `restricted`. */
+const directoryVisibility = z
+  .string()
+  .max(100)
+  .optional()
+  .transform((visibility) => (visibility === 'organization' ? visibility : 'restricted'));
+const organizationSpaceSchema = directorySpaceSchema.extend({ visibility: directoryVisibility });
 /** `name` siempre viene, nullable, en el DTO de Lumbre; se tolera ausente hasta que la ruta
  *  esté publicada. */
 const directoryMemberSchema = z
@@ -77,7 +85,7 @@ const directoryOrganizationSchema = z
     orgId: hex(32),
     name: directoryName,
     members: z.array(directoryMemberSchema),
-    spaces: z.array(directorySpaceSchema)
+    spaces: z.array(organizationSpaceSchema)
   })
   .strict();
 /** `GET /agent-directory` (D22). Cerrado como el catálogo, y sin tope de recuento: D22 no

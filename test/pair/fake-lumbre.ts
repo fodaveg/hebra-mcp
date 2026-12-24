@@ -90,6 +90,8 @@ export class FakeLumbre {
   private credentialCount = 0;
   readonly agentKeys = new Map<string, { deviceId: string; publicKey: unknown; keyId: string; accountId: string }>();
   readonly agentSpaces = new Map<string, AgentSpaceAccess[]>();
+  /** Lo que contesta `agent-directory` por credencial; sin entrada, 404 como un relé sin publicar. */
+  readonly agentDirectories = new Map<string, unknown>();
   /** Con él, `GET /spaces/agent-access` avisa con `entered` y no contesta hasta `released`:
    *  un relé lento, para comprobar que su latencia no entra en el turno de escritura. */
   agentAccessHold: { entered(): void; released: Promise<void> } | null = null;
@@ -319,6 +321,12 @@ export class FakeLumbre {
         await hold.released;
       }
       return json(200, { spaces: this.agentSpaces.get(entry.credentialId) ?? [] });
+    }
+    if (url.pathname === '/api/integrations/hebra/agent-directory' && method === 'GET') {
+      const entry = this.auth(req, 'read');
+      if (!entry) return json(401, { code: 'credential_revoked' });
+      const directory = this.agentDirectories.get(entry.credentialId);
+      return directory === undefined ? json(404, { message: 'Not Found' }) : json(200, directory);
     }
 
     if (url.pathname.startsWith(DEVICE_LINKS_PATH)) {
