@@ -286,6 +286,10 @@ o revocación. Repetir la conexión no publica dos cuentas ni mezcla secretos.
   recurso y permiso propio del agente.
 - Nunca la biblioteca personal de otra persona, aunque compartan espacio u organización.
 
+Una conexión que pide `hebra:read`, como la de Fragua, solo lee, y solo una cosa que la persona elige
+al autorizarla: su biblioteca personal o los espacios de una organización abiertos a toda ella
+(`SPEC.md` §12.11). Las demás conexiones no cambian.
+
 Quitar una membresía o un permiso corta solo ese contenido compartido. Cerrar sesión corta las
 familias OAuth correspondientes; no borra la biblioteca. Retirar una cuenta es otra operación:
 primero la bloquea, drena y revoca, y después borra únicamente sus datos. `oauth-revoke-all`

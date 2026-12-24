@@ -763,6 +763,29 @@ sesión en la nube (§12.7, C6).
   `reload`, mismos pasos que para publicarlo) para que `mcp.hebra.pro` deje de
   resolver a un contenedor que ya no está.
 
+## Conexiones limitadas (D31, SPEC.md §12.11): orden y vuelta atrás
+
+No hay migración ni variable nueva. Cada paso funciona sin el siguiente:
+
+1. **hebra-mcp.** Pide el directorio con `?include=visibility`; un relé que no lo conoce lo ignora.
+   Hasta el paso 2, una conexión de organización no lee ningún espacio (todos cuentan como restringidos)
+   y Fragua no puede conectar, porque el broker no conoce `hebra-mcp-fragua`.
+2. **hebra-server** (rama `feat/hebra-por-contexto`). Añade `visibility` a quien lo pide y admite
+   `hebra-mcp-fragua`.
+3. **Fragua y su lanzador.** Los únicos que piden `hebra:read`.
+
+Comprobar tras el paso 2, con una conexión de prueba: `scope` de `/token` limitado, `tools/list` sin
+ninguna escritura, y `space_access_denied` al pedir un espacio restringido. Una conexión de siempre
+sigue enseñando todas sus herramientas.
+
+Vuelta atrás, en el orden contrario y cada una por separado:
+
+- hebra-server a la versión anterior: las conexiones de organización dejan de leer y las de siempre
+  siguen igual. Las de Fragua ya autorizadas se cortan, porque su concesión lleva un cliente que el
+  broker ya no admite.
+- hebra-mcp a la versión anterior: las familias limitadas reciben 401. El fichero de tokens tiene el
+  mismo formato, así que las de siempre no se tocan.
+
 ## Copias de seguridad
 
 **Medido el 26 sep 2026** contra `scripts/backup-db.sh` y

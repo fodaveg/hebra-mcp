@@ -12,6 +12,10 @@ Sin `space`, todas las herramientas trabajan en la biblioteca personal de esa cu
 Pertenecer a un espacio o a una organización no permite buscar, enumerar, leer ni cambiar la
 biblioteca personal de otro miembro.
 
+Si la conexión no ofrece herramientas para escribir, es una limitada: solo lee la biblioteca personal
+(sin `space`) o solo los espacios de una organización (con `space` siempre). Lo dicen sus
+instrucciones. Fuera de eso responde `space_access_denied`: no busques otro camino para leerlo.
+
 ## Espacios
 
 - `hebra_list_spaces` devuelve los espacios que vería la persona de esta cuenta:

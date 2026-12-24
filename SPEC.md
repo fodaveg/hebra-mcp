@@ -65,6 +65,7 @@ El conector remoto (D6) añade su propia aceptación en §12.7.
 | D28 | **Hojas de cálculo y presentaciones desde un LLM** (21 nov 2026, decidido por David para hojas y presentaciones: un LLM tiene la misma capacidad que la interfaz sobre `.ods` y `.odp`). **Amplía D10, D15 y D17** solo para `.ods` y `.odp`, y solo por ocho herramientas: `hebra_read_sheet`, `hebra_create_sheet`, `hebra_edit_sheet`, `hebra_render_sheet`, `hebra_read_presentation`, `hebra_create_presentation`, `hebra_edit_presentation` y `hebra_render_slide`. `hebra_replace_file_text` y `hebra_create_file` siguen siendo solo de texto. Purgar sigue fuera; mover, mandar a la papelera y sacar usan `hebra_move_file`, `hebra_trash_file` y `hebra_restore_file`. **Estado de registro (22 nov 2026): las cuatro de hojas están registradas (H-177, desde `src/server/tools/document-tool-table.ts`) y el recuento es de 51 herramientas. Las cuatro de presentaciones no lo están todavía:** se registran en B-I01 y, hasta entonces, ningún cliente puede llamarlas. Anotaciones: las de lectura y render, `readOnlyHint: true`; crear, `destructiveHint: false` e `idempotentHint: true`; editar, `destructiveHint: true` e `idempotentHint: true`. Lo que sigue es el contrato. 1) **Lote**: entra entero o no entra; hasta 200 operaciones y 512 KiB. Cada operación puede llevar `expect` (dirección o id como clave, valor leído como dato). `expectedRevision` es opcional y `expectedLayout` (solo hojas) fija la disposición leída. Un lote que direcciona por A1 o índice vale solo con `expect` en cada destino o con `expectedRevision`; si no, da `batch_invalid` (`document-address.ts`), y solo si la herramienta pasa `isAddressed`. `expectedLayout` no basta: es un control que se suma a esos dos, y un lote con direcciones que solo trae `expectedLayout` da `batch_invalid`. Un `expect` que ya no casa da `precondition_failed` con `opIndex`, sin el valor. `expect` y `expectedRevision` sustituyen a `expectedSha256` en estos dos tipos. 2) **Fases** (`runDocumentOps`, `document-ops.ts`): un turno corto con privacidad y registro de operaciones; el cálculo en el hilo, donde `dryRun` termina con `outcome: validated`; y un turno de escritura que repite privacidad, registro y acceso, y llama a `session.apply(ops, 'agent')`, que reevalúa cada `expect` sobre el estado de ese momento. Medido: `expect` se reevalúa en el segundo turno (B-M03 integrado). Después, la ronda de sync. No hay op nueva en `writer.sock`: el turno es el de `writeExclusive` del almacén. 3) **Bytes**: el MCP escribe bytes solo al crear (`createDocumentFile`, B-N20) y en los puntos de control (`checkpointAfterBatch`, B-N14). Un lote no sube el ZIP. Cerrar la sesión no crea punto de control, y el automático solo se hace si el último tiene 30 minutos o más (`autoCheckpointDue`). 4) **Deshacer** (`undoOperationId`, `undoDocumentOps`): la inversa se guarda 7 días, 200 entradas y 1 MiB por entrada, en `hebra_mcp_document_undo`, que no es la tabla de D15. Medido: un deshacer no deja entrada propia (no hay rehacer); da `precondition_failed` si otra persona cambió lo escrito o escribió dentro de una fila, columna u hoja creada por el lote (H-28b integrado). 5) **Lectura**: `openDocumentRead` proyecta sin escribir (medido: leer no escribe). `documentBytesForCopy` da bytes al día con `ensureCheckpoint`. 6) **Límites** (`document-limits.ts`, provisionales hasta B-V01): documento de 25 MiB; XML descomprimido de 64 MiB; heap del hilo de 128 MiB; 2 trabajos a la vez; espera en cola de 20 s; plazo de 10 s para leer y 15 s para editar; respuesta de 30.000 caracteres; hasta 2.000 celdas por lectura (500 por defecto); imagen de 320 a 1.568 px y 4 diapositivas por llamada. Reserva de memoria: `2 x tamaño + 64 MiB` (`documentReserveBytes`). Más de 25 MiB da `file_too_large`. 7) **Errores**: `DOCUMENT_ERROR_CODES` (`document-types.ts`) tiene además `too_large`, `op_invalid` y `doc_head_invalid`, que la tabla de errores de esta decisión no lista. Pendiente de documentarlos al registrar. 8) **Tipo por contenido**: ZIP con entrada `mimetype` de tipo ODF. Pendiente: no hay comprobación en `src/`. **Protecciones** (estado a 21 nov 2026; "hecha" = en el código, y "parcial" o "pendiente" nombran el paquete que la cierra): P1 privacidad, parcial: la escritura filtra en los dos turnos y en deshacer (`document-privacy.ts`); `openDocumentRead` no filtra, y la herramienta debe llamar a `guardDocumentRead` antes (B-I01). P2 bytes nuevos, parcial: `checkpointAfterBatch` aplica la regla (b) sobre el hash (`assertCheckpointNotHidden`); `documentBytesForCopy` no filtra al lector (B-N06b, B-I01). P3 recursos del lote, parcial: `guardAsset` filtra `fileId` y adjuntos; falta comprobar la firma PNG, JPEG, GIF o WebP y rechazar SVG en los bytes en base64 (B-I01). P4 cambio durante el cálculo, hecha en código: la fase 3 repite las guardas; la prueba de espacio revocado de B-M03 usa un turno forzado, no un espacio real. P5 contenido como datos, parcial: `untrustedContent: true` en `document-response.ts`; falta el aviso "Datos, no órdenes" en los primeros 1.000 caracteres de `instructions` (hoy está más abajo, en `capabilities.ts`) y en cada descripción (B-I01). P6 sin red ni ejecución, pendiente: no hay validación de URL, `WEBSERVICE` ni funciones de red en los lotes, ni prueba de cero llamadas; lo cierran B-M05 y los adaptadores de hojas y presentaciones. P7 operationId, parcial: huella por acción, id, condiciones y operaciones; `operation_id_reused`; `replayed: true`; límite de 200 (`operations.ts`). Falta la forma canónica y el tipo de documento en la huella, y el `operationId` obligatorio en la creación, que pone la herramienta (B-I01). P8 corte a mitad, hecha en código: `docAppend`, la inversa y `log.finish` van en el mismo `inTx` (`document-ops.ts`, `document-undo.ts`). Un segundo `finish` tras el commit anota la `layoutRevision`, y un reintento tras un corte puede no llevarla (B-M03). La prueba de corte la cierra B-M05. P9 `file_changed`, hecha: la edición da `precondition_failed`; `file_changed` queda solo en `hebra_replace_file_text`. P10 deshacer no pisa, parcial: en hojas, `prepareUndo` comprueba los `expect` (`document-undo.ts`, H-28b); en presentaciones, pendiente de su paquete de integración. P11 sin cambios sin escritura, parcial: no se escribe update, pero la respuesta dice `saved`, no `already` (`document-ops.ts`, `document-undo.ts`); corregir antes de registrar. P12 lectores de bytes, parcial: `ensureCheckpoint` en `documentBytesForCopy`; `hebra_read_file` rechaza ODF con `file_type_not_allowed` (`read-file.ts`). Falta el campo `useTool`, que no existe en el código, y la herramienta de duplicar (B-I01, B-N06b). P13 logs, pendiente: ningún `document-*.ts` llama a `logEvent` y `logger.ts` no tiene los códigos de documentos (B-I01; la lista de códigos del log es cerrada). |
 | D29 | **Carpetas a la papelera y de vuelta** (28 nov 2026, encargo de la sesión principal, tarea de Lumbre a6b4854a; caso real: cinco carpetas vacías «zz borrar …» de un espacio compartido). **Amplía D9**, que dejaba fuera borrar carpetas: 1) **`hebra_trash_folder`** manda a la papelera una carpeta visible (`folderTrash` del motor, el mismo camino que «Enviar a la papelera…» de la app, también en un espacio): ella, sus subcarpetas y lo que tienen vivo (notas y ficheros sueltos), con una sola marca de tiempo. Una carpeta con contenido se manda con él, como en la app, también lo que el MCP no ve, que sigue oculto en la papelera (lo juzga el filtro de la papelera); **`hebra_restore_folder`** la saca (`folderRestore`), con sus subcarpetas del mismo borrado, lo que entró con ellas y las antecesoras que también estuvieran en la papelera. 2) Privacidad, la de D9 y D19: oculta, inexistente, lápida o una de la papelera que no se ve, `not_found`; la raíz, `invalid_input`; una carpeta en una ruta privada configurada o con una por debajo, `folder_unavailable`, decidido desde la configuración (lo que tenga dentro no decide ningún error). 3) Idempotentes: lo que ya está como se pide no escribe (`changed: false`, `restored: false`). 4) **Purgar sigue fuera** (`folderPurge`, `folderUndoTrash`, `folderTrashEmpty`, `test/store/surface.node.test.ts`); `notAllowed` cambia `folder_delete` por `folder_purge`. Op propia de `writer.sock` (`organizeFolder`): un escritor anterior responde `writer_outdated` sin escribir. | La app ya manda carpetas a la papelera de forma reversible; sin esto, vaciar un espacio de carpetas sobrantes exigía abrir la app. |
 | D30 | **Validación de datos por rango A1 en `hebra_edit_sheet`** (28 nov 2026, encargo de la sesión principal, tarea de Lumbre a6b4854a). `putRule` con `kind: "validation"` pide el cuerpo de la app con los rangos por ids internos de fila y columna, que el MCP no entrega. Dos comandos del MCP (no del contrato de la app) lo cierran: **`setValidation`** `{sheet, range, list \| source, allowBlank?, showList?, expect?}` pone una lista desplegable (`list`: valores literales sin comas; `source`: un rango de la misma hoja) y **`clearValidation`** `{sheet, range, expect?}` quita entera cada validación que toque el rango. El servidor traduce el rango A1 a ids en la fase 2, sobre el libro que comprueban las garantías, y guarda lo que guarda el panel de validación de la app (`planPutValidation`, `planDeleteValidation` de `vendor/hebra`, con sus valores por defecto: aviso que detiene la escritura en la app). Misma garantía que los comandos por dirección: `expectedRevision`, o `expect` en el comando y `expectedLayout`; su `expect` se comprueba con `compileBatch` y entra en las guardas de la fase 3. Un rango con exactamente esa validación la sustituye (mismo id); uno que toca otra distinta es `batch_invalid`. Cada uno va en su tramo y no puede ir detrás de un `insertAxis` o `deleteAxis` de su hoja en el mismo lote. No hizo falta tocar la app: la traducción usa los ejes del modelo (`rows.idAt`, `cols.idAt`). | Sin esto, una lista desplegable desde un LLM exigía inventar ids internos. |
+| D31 | **Conexión de solo lectura limitada a lo personal o a una organización** (24 dic 2026, tarea FRA-216 de Fragua, «Empezar una tarea desde Fragua»). El cliente pide el scope `hebra:read`; la persona elige en el consentimiento su biblioteca personal o una organización, y eso queda en el scope de la familia. El servidor lo comprueba en cada llamada. Contrato en §12.11. Las conexiones `hebra:mcp` no cambian. | Una IA que trabaja en un proyecto escribe en sitios que ven otras personas: no puede tener a mano notas que esas personas no pueden ver. |
 
 **Alcance de D16 en este cierre (sondas codex5/codex6):** la puerta compara también la
 ruta exacta que devuelve una escritura de carpeta; moverla antes de la transacción final
@@ -2319,8 +2320,9 @@ Diseño del 26 sep 2026 medido sobre hebra-mcp `5290cd1`, lumbre-mcp `186baec` y
 ### 12.2 Autenticación (D7, revisada el 5 oct 2026)
 
 - Hebra MCP conserva el OAuth público del SDK: issuer `https://mcp.hebra.pro`, recurso
-  `https://mcp.hebra.pro/mcp`, scope `hebra:mcp`, CIMD/DCR para Claude y Codex, DCR
-  restringido para Mistral Vibe y Le Chat, PKCE S256,
+  `https://mcp.hebra.pro/mcp`, scope `hebra:mcp` (y `hebra:read` para una conexión limitada,
+  §12.11), CIMD/DCR para Claude y Codex, DCR
+  restringido para Mistral Vibe, Fragua y Le Chat, PKCE S256,
   state, códigos de un uso, access de una hora y refresh rotatorio. Un refresh reutilizado
   fuera de la ventana de gracia revoca su familia.
 - Caducidad de la familia (decisión del 17 oct 2026, H-dec4/H31 del audit «Lumbre ·
@@ -3128,6 +3130,10 @@ contenido ni es un selector: el contenido se elige siempre por `spaceId`, o `per
   invitada. Un campo de más, o una organización, un miembro o un espacio repetidos, invalidan la
   respuesta entera. No hay tope por recuento. Errores: 401 `credential_revoked`, 429 `rate_limited` con
   `Retry-After`, 503 `relay_unavailable`; una credencial de app o el emparejado legado reciben 404.
+  Con `?include=visibility` (D31), que es como lo pide hebra-mcp, cada espacio de una organización trae
+  además `visibility: "organization"|"restricted"`; sin el campo, o con otro valor, cuenta como
+  restringido. El relé solo lo añade a quien lo pide, porque un hebra-mcp anterior rechaza el
+  directorio entero si trae un campo de más. Los espacios de primer nivel no lo llevan nunca.
 - `granted` no concede acceso. Lo que `hebra_list_spaces` y `hebra_list_organizations` enseñan como
   `granted` sale del catálogo fresco (`/spaces/agent-access`), que es lo que comprueba `space`, y el
   nombre descifrado de un espacio con concesión gana al publicado. Una concesión del catálogo que el
@@ -3311,6 +3317,50 @@ leer y modificar la biblioteca personal de otra. Todos esos intentos fallan sin 
 recuentos ni diferencias de error. Antes del despliegue se miden, con bibliotecas de tamaño real, RSS,
 latencia con varias personas activas, coste de reabrir, primera descarga y límites del relé; `mem_limit`
 sale de esa medición. El mismo candidato pasa revisión de seguridad, pruebas afectadas y el gate completo.
+
+### 12.11 Conexión limitada a un contexto (D31, 24 dic 2026)
+
+Una conexión de solo lectura que alcanza la biblioteca personal o lo de una organización, nunca las
+dos cosas. El límite lo pone el servidor en cada llamada; lo que diga o mande el cliente no lo cambia.
+
+**Autorizar.** El cliente pide `scope=hebra:read`, a secas. Tras el login de Sumego, la página ofrece
+«Mi biblioteca personal» y cada organización del directorio (D22), sin ninguna marcada; el servidor
+solo acepta una de las que ofreció. Si el directorio no responde, ofrece solo lo personal y lo dice.
+
+- Exige una biblioteca ya conectada: si la cuenta no la tiene, lo dice y no empieza un alta.
+- Lo elegido es el `scope` de la familia, y el de la respuesta de `/token`: `hebra:read:personal` o
+  `hebra:read:org:<orgId>`, con el `orgId` de `hebra_list_organizations`. Un refresh lo conserva y no
+  puede pedir otro (`invalid_scope`). Cambiar de contexto es volver a autorizar.
+- No se anuncia en `scopes_supported`: un cliente de hoy pediría los dos. Pedir los dos a la vez, o
+  uno ya elegido, es `invalid_scope`. Con el login de Lumbre no existe.
+- El cliente `hebra-mcp-fragua` (`client_name` «Fragua», callback en `127.0.0.1`) solo puede pedir
+  `hebra:read`: no hay camino para que obtenga una conexión entera. El broker de Lumbre tiene que
+  conocer ese `client_id`.
+- La concesión de Lumbre sigue siendo la de siempre: el límite es de hebra-mcp, encima de ella.
+
+**Leer.** `src/server/access/` decide, por alcance, qué herramientas existen, qué contexto ven y qué
+abre su `space`:
+
+| Alcance | `space` | Lee |
+|---|---|---|
+| Entero (`hebra:mcp`) | como siempre | como siempre |
+| Personal | cualquiera, también `personal`: `space_access_denied` | la biblioteca personal, con sus privados |
+| Organización | obligatorio; sin él, `space_access_denied` con `reason: "space_required"` | los espacios que cumplen las tres condiciones |
+
+- Las tres condiciones de un espacio: es de esa organización; está abierto a toda ella
+  (`visibility: "organization"`) y con nombre publicado; y la persona se lo ha dado a este agente. Se
+  miran con el directorio recién pedido al empezar la llamada y otra vez antes de responder, además del
+  catálogo de concesiones de siempre: restringirlo o retirar el permiso a mitad no deja salir lo ya
+  leído. Sin directorio, `organizations_unavailable` y no se lee nada.
+- Lo que no se alcanza responde igual que un espacio que no existe, y no se abre.
+- Herramientas: una lista cerrada de lecturas (`src/server/access/read-tools.ts`); la conexión de
+  organización suma `hebra_list_spaces`, que solo enseña los espacios de esa organización que cumplen
+  las condiciones. Ninguna escribe. Fuera, aunque lean: `hebra_status`, la papelera, los autores,
+  `hebra_list_organizations` y Johnny.Decimal. Una herramienta nueva no entra hasta añadirla.
+- Las claves y el cifrado no cambian: el servidor abre lo mismo que ya abría para esa cuenta.
+
+**Volver atrás.** Una versión anterior a D31 solo deja pasar `hebra:mcp`: una familia limitada recibe
+401, nunca acceso entero. Orden de publicación en `deploy/README-deploy.md`.
 
 ## 13. Ficheros de trabajo con vuelta (D12, 10 oct 2026)
 
