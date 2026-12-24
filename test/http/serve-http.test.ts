@@ -570,7 +570,7 @@ describe('arranque de serve-http', () => {
         keyEpoch: 1, vaultKey: randomBytes(32) }),
       device: { opaqueDeviceId: grant.opaqueDeviceId, lumbreDeviceId: '30000000-0000-4000-8000-000000000001' }
     });
-    const provider = { attachRemotePairing() {}, invalidateAccount: async () => 0 };
+    const provider = { attachRemotePairing() {}, attachOrganizations() {}, invalidateAccount: async () => 0 };
     const auth = { ...staticBearerAuth(TOKEN), accounts: registry, provider,
       lumbreOrigin: 'https://app.lumbre.pro' } as unknown as OAuthHttpAuth;
     const options = { dataDir, secrets: new MemorySecretStore(), multiuser: true,
@@ -606,7 +606,7 @@ describe('arranque de serve-http', () => {
     let revokeStarted!: () => void;
     const revokeEntered = new Promise<void>((resolve) => { revokeStarted = resolve; });
     const auth = { ...staticBearerAuth(TOKEN), accounts: registry,
-      provider: { attachRemotePairing() {}, invalidateAccount: async () => 0 },
+      provider: { attachRemotePairing() {}, attachOrganizations() {}, invalidateAccount: async () => 0 },
       lumbreOrigin: 'https://app.lumbre.pro' } as unknown as OAuthHttpAuth;
     const options = { dataDir, secrets: new MemorySecretStore(), multiuser: true,
       config: httpConfigFor('http://127.0.0.1', 0), version: '0.0.0-test', authConfigured: () => true,
@@ -657,7 +657,7 @@ describe('serve-http multiusuario: cableado de las piezas de D22', () => {
     });
     const hooks: { current?: RemotePairingOAuthHooks } = {};
     const provider = { attachRemotePairing(attached: RemotePairingOAuthHooks) { hooks.current = attached; },
-      invalidateAccount: async () => 0, invalidateFamiliesForRenewal: async () => 0, pairing: {} };
+      attachOrganizations() {}, invalidateAccount: async () => 0, invalidateFamiliesForRenewal: async () => 0, pairing: {} };
     const auth = { ...staticBearerAuth(TOKEN), accounts: registry, provider,
       lumbreOrigin: 'https://app.lumbre.pro' } as unknown as OAuthHttpAuth;
     const handle = await startServeHttp({ dataDir, secrets: new MemorySecretStore(), multiuser: true,

@@ -39,8 +39,8 @@ function withDirectory(base: ServerContext): ServerContext {
             { accountId: 'd'.repeat(32), role: 'member', name: null }
           ],
           spaces: [
-            { spaceId: GRANTED_SPACE, name: 'Equipo', granted: true },
-            { spaceId: OTHER_SPACE, name: null, granted: false }
+            { spaceId: GRANTED_SPACE, name: 'Equipo', granted: true, visibility: 'organization' },
+            { spaceId: OTHER_SPACE, name: null, granted: false, visibility: 'restricted' }
           ]
         }
       ],

@@ -32,7 +32,7 @@ const DIRECTORY: DirectoryView = {
           { accountId: ANA, role: 'member', name: 'Ana' },
           { accountId: BEA, role: 'member', name: null }
         ],
-        spaces: [{ spaceId: OWN_SPACE, name: null, granted: true }]
+        spaces: [{ spaceId: OWN_SPACE, name: null, granted: true, visibility: 'restricted' }]
       },
       {
         orgId: '2'.repeat(32),
@@ -183,7 +183,7 @@ describe('hebra_note_authors: el rol es el de la organizacion dueña del espacio
     orgId,
     name: orgId,
     members: [{ accountId: ANA, role, name: 'Ana' }],
-    spaces: [{ spaceId, name: null, granted: true }]
+    spaces: [{ spaceId, name: null, granted: true, visibility: 'restricted' as const }]
   });
   const view = (...organizations: ReturnType<typeof org>[]): DirectoryView => ({
     selfAccountId: SELF,

@@ -2,7 +2,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
   ClaudeClientsStore, CLAUDE_CALLBACK, CLAUDE_CODE_CIMD_CLIENT_ID, CODEX_CIMD_CLIENT_ID, isAcceptableCimdClientId, isAcceptableOAuthClientId,
-  isAllowedRedirectUri, isCodexCallback, isVibeCallback, LECHAT_CALLBACK, LECHAT_CLIENT_NAME, LECHAT_DCR_CLIENT_ID, VIBE_CLIENT_NAME, VIBE_DCR_CLIENT_ID
+  FRAGUA_CLIENT_NAME, FRAGUA_DCR_CLIENT_ID, isAllowedRedirectUri, isCodexCallback, isNativeCallback, LECHAT_CALLBACK, LECHAT_CLIENT_NAME, LECHAT_DCR_CLIENT_ID,
+  requiresLimitedConnection, VIBE_CLIENT_NAME, VIBE_DCR_CLIENT_ID
 } from '../../src/oauth/clients';
 
 const callbacks = ['http://127.0.0.1/callback', 'http://localhost/callback'];
@@ -78,36 +79,48 @@ describe('clientes OAuth Codex', () => {
   });
 });
 
-describe('cliente OAuth Mistral Vibe', () => {
+describe.each([
+  [VIBE_CLIENT_NAME, VIBE_DCR_CLIENT_ID],
+  [FRAGUA_CLIENT_NAME, FRAGUA_DCR_CLIENT_ID]
+])('cliente OAuth nativo %s', (clientName, clientId) => {
   it('DCR restringido: client_name exacto y callbacks solo en 127.0.0.1, reducidos al cliente fijo', async () => {
     const store = new ClaudeClientsStore();
-    const client = await store.registerClient({ client_name: VIBE_CLIENT_NAME,
+    const client = await store.registerClient({ client_name: clientName,
       redirect_uris: ['http://127.0.0.1:47823/callback'], token_endpoint_auth_method: 'none' });
-    expect(client).toMatchObject({ client_id: VIBE_DCR_CLIENT_ID, client_name: VIBE_CLIENT_NAME,
+    expect(client).toMatchObject({ client_id: clientId, client_name: clientName,
       redirect_uris: ['http://127.0.0.1/callback'], token_endpoint_auth_method: 'none' });
-    expect(await store.getClient(VIBE_DCR_CLIENT_ID)).toMatchObject({ redirect_uris: ['http://127.0.0.1/callback'] });
-    expect(isAcceptableOAuthClientId(VIBE_DCR_CLIENT_ID)).toBe(true);
+    expect(await store.getClient(clientId)).toMatchObject({ client_name: clientName, redirect_uris: ['http://127.0.0.1/callback'] });
+    expect(isAcceptableOAuthClientId(clientId)).toBe(true);
     // La metadata pedida no amplía nada: puerto relajado, nunca localhost ni otro host.
     expect(isAllowedRedirectUri(client, 'http://127.0.0.1:54321/callback')).toBe(true);
     for (const uri of ['http://localhost:54321/callback', 'http://127.0.0.1:54321/otro',
       'http://evil.example/callback', CLAUDE_CALLBACK]) expect(isAllowedRedirectUri(client, uri)).toBe(false);
   });
 
-  it('un registro con el nombre de Vibe pero callbacks ajenos se rechaza entero', async () => {
+  it('un registro con su nombre pero callbacks ajenos se rechaza entero', async () => {
     const store = new ClaudeClientsStore();
     for (const redirects of [[], ['http://localhost:47823/callback'], ['http://127.0.0.1:47823/callback', 'http://evil.example/callback']]) {
-      await expect(store.registerClient({ client_name: VIBE_CLIENT_NAME, redirect_uris: redirects }))
+      await expect(store.registerClient({ client_name: clientName, redirect_uris: redirects }))
         .rejects.toThrow();
     }
   });
+});
 
-  it('sin el nombre de Vibe, un callback loopback sigue siendo Codex', async () => {
+describe('callback loopback sin nombre conocido', () => {
+  it('solo Fragua está obligada a pedir una conexión limitada', () => {
+    expect(requiresLimitedConnection(FRAGUA_DCR_CLIENT_ID)).toBe(true);
+    for (const id of [VIBE_DCR_CLIENT_ID, LECHAT_DCR_CLIENT_ID, 'hebra-mcp-claude-ai', 'hebra-mcp-codex-127']) {
+      expect(requiresLimitedConnection(id)).toBe(false);
+    }
+  });
+
+  it('sin el nombre de Vibe ni el de Fragua, un callback loopback sigue siendo Codex', async () => {
     const store = new ClaudeClientsStore();
     const codex = await store.registerClient({ redirect_uris: ['http://127.0.0.1:54321/callback'] });
     expect(codex.client_id).toBe('hebra-mcp-codex-127');
-    for (const uri of ['http://127.0.0.1:47823/callback', 'http://127.0.0.1/callback']) expect(isVibeCallback(uri)).toBe(true);
+    for (const uri of ['http://127.0.0.1:47823/callback', 'http://127.0.0.1/callback']) expect(isNativeCallback(uri)).toBe(true);
     for (const uri of ['http://localhost:47823/callback', 'http://127.0.0.1/callback?', 'https://127.0.0.1/callback']) {
-      expect(isVibeCallback(uri)).toBe(false);
+      expect(isNativeCallback(uri)).toBe(false);
     }
   });
 });

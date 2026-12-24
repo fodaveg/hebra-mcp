@@ -17,20 +17,23 @@ import { decodeRecoveryCode } from '../hebra';
 import { logEvent } from '../log/logger';
 import { hebraAccountIdOf } from '../pair/remote/account-id';
 import { readPairedSecrets, type SecretStore } from '../secrets';
+import type { ConnectionReach } from '../server/access/reach';
 import { PairingRevocation } from '../status/pairing-revocation';
 import { BackchannelError, LumbreBackchannel, type ActiveGrant, type Binding, type Grant, sameBinding } from './backchannel';
 import { rateKey } from './backchannel-logout';
-import { ClaudeClientsStore, isAllowedRedirectUri } from './clients';
+import { ClaudeClientsStore, isAllowedRedirectUri, requiresLimitedConnection } from './clients';
+import { LIMITED_REQUEST_SCOPE, OAUTH_SCOPE, reachOfScope, requestsLimitedScope } from './connection-scope';
 import { sendTooManyRequests } from './failure-limit';
 import { GrantSecrets } from './grants';
+import { consentChoices, type ConsentChoice, type OrganizationsOf } from './limited-consent';
 import type { LoginProvider } from './login-config';
 import { RevocationFile } from './owner';
-import { sendAgentRevokedPage, sendConsentExpiredPage, sendConsentPage, sendDeniedPage, sendFamilyRateLimitedPage, sendPairingRevokedPage, sendUnavailablePage } from './pages';
+import { sendAgentRevokedPage, sendConsentExpiredPage, sendConsentPage, sendDeniedPage, sendFamilyRateLimitedPage,
+  sendLibraryNotConnectedPage, sendLimitedConsentPage, sendPairingRevokedPage, sendUnavailablePage } from './pages';
 import { SumegoError, type SumegoOidc } from './sumego';
 import type { RefreshSealer } from './sumego-refresh';
 import { familyRateKey, FamilyRateLimitedError, logoutMatches, TokenStore, type FamilyIdentity, type IssuedTokens, type LogoutSelector, type SumegoRefreshState } from './token-store';
 
-export const OAUTH_SCOPE = 'hebra:mcp';
 const FAMILY_RATE_MESSAGE = 'Demasiadas conexiones nuevas en la última hora.';
 const PENDING_TTL_MS = 10 * 60_000;
 const CODE_TTL_MS = 60_000;
@@ -87,6 +90,8 @@ interface SumegoLogin {
   /** Lumbre acepta el ID token hasta `iat` + 5 min (+60 s): el «Permitir» vale hasta `iat` + 5 min − 30 s. */
   consentDeadline: number | null;
   formTokenHash: string | null;
+  /** Conexión limitada (D31): lo que se le ofreció elegir a la persona. */
+  choices?: readonly ConsentChoice[];
   /** Reautenticación de una alta remota que perdió el ID token. */
   remotePairingId?: string;
   expectedSub?: string;
@@ -123,6 +128,8 @@ interface PendingAuthorization {
   clientName: string;
   redirectUri: string;
   challenge: string;
+  /** Con `hebra:read`, a la conexión limitada aún le falta la elección de la persona (D31). */
+  scope: string;
   state?: string;
   ip: string;
   createdAt: number;
@@ -140,6 +147,7 @@ interface AuthorizationCode {
   clientId: string;
   redirectUri: string;
   challenge: string;
+  scope: string;
   resource: string;
   grant: Grant;
   issuedAt: number;
@@ -190,6 +198,17 @@ function failureReason(failure: unknown): string {
   const parts = [failure.name, detail.kind, detail.code, detail.reason]
     .filter((part): part is string => typeof part === 'string' && /^[\w:.-]{1,80}$/.test(part));
   return parts.join(':') || 'unknown';
+}
+
+/**
+ * El scope que aprueba un formulario de consentimiento; `null` si trae campos de más o una opción
+ * que no se le ofreció a esta persona. Sin opciones (la conexión de siempre) no admite ninguna.
+ */
+function consentedScope(choices: readonly ConsentChoice[] | undefined, fields: Record<string, unknown>): string | null {
+  const { choice, ...unknown } = fields;
+  if (Object.keys(unknown).length > 0) return null;
+  if (!choices) return choice === undefined ? OAUTH_SCOPE : null;
+  return choices.find((offered) => offered.scope === choice)?.scope ?? null;
 }
 
 function equal(a: string, b: string): boolean {
@@ -249,7 +268,7 @@ export interface RemotePairingOAuthHooks {
   };
 }
 
-export interface AccountAuthInfo extends AuthInfo { account: AuthorizedAccount }
+export interface AccountAuthInfo extends AuthInfo { account: AuthorizedAccount; reach: ConnectionReach }
 
 export class HebraOAuthProvider implements OAuthServerProvider {
   readonly skipLocalPkceValidation = true;
@@ -285,6 +304,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
   private readonly accounts: AccountRegistry;
   private readonly multiuser: boolean;
   private remotePairing: RemotePairingOAuthHooks | null = null;
+  private organizationsOf: OrganizationsOf | null = null;
   readonly pairing: PairingRevocation;
   /** Logout recientes: alcanzan a solicitudes y códigos en vuelo y a la familia que aún no existe. */
   private closedLogouts: ClosedLogout[] = [];
@@ -335,13 +355,26 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     this.remotePairing = hooks;
   }
 
+  /** Sin esto no se autorizan conexiones limitadas (D31). */
+  attachOrganizations(organizationsOf: OrganizationsOf): void {
+    this.organizationsOf = organizationsOf;
+  }
+
   private sameResource(resource: URL | string | undefined): boolean {
     if (resource === undefined) return true;
     try { return new URL(String(resource)).href === new URL(this.resource).href; } catch { return false; }
   }
 
-  private checkScopes(scopes: readonly string[] | undefined): void {
-    if ((scopes ?? []).some((scope) => scope !== '' && scope !== OAUTH_SCOPE)) throw new InvalidScopeError(`El único scope es ${OAUTH_SCOPE}.`);
+  private checkScopes(scopes: readonly string[] | undefined, allowed: string): void {
+    if ((scopes ?? []).some((scope) => scope !== '' && scope !== allowed)) throw new InvalidScopeError(`El único scope es ${allowed}.`);
+  }
+
+  /** El scope de una solicitud: el de siempre o, pedido a secas, el de una conexión limitada (D31). */
+  private requestedScope(clientId: string, scopes: readonly string[] | undefined): string {
+    if (this.organizationsOf && this.loginProvider === 'sumego' && requestsLimitedScope(scopes)) return LIMITED_REQUEST_SCOPE;
+    if (requiresLimitedConnection(clientId)) throw new InvalidScopeError(`Este cliente solo admite ${LIMITED_REQUEST_SCOPE}.`);
+    this.checkScopes(scopes, OAUTH_SCOPE);
+    return OAUTH_SCOPE;
   }
 
   /** Solo la identidad emparejada actual. El código de recuperación se decodifica sin exportar la clave. */
@@ -507,7 +540,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     if (!isAllowedRedirectUri(client, params.redirectUri)) {
       res.status(400).json({ error: 'invalid_request' }); return;
     }
-    this.checkScopes(params.scopes);
+    const scope = this.requestedScope(client.client_id, params.scopes);
     if (!this.sameResource(params.resource)) throw new InvalidTargetError(`El resource debe ser ${this.resource}.`);
     if (!CHALLENGE.test(params.codeChallenge)) throw new InvalidRequestError('Se requiere PKCE S256.');
     if (params.state !== undefined && params.state.length > 1024) throw new InvalidRequestError('state demasiado largo.');
@@ -534,7 +567,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     const clientName = (client.client_name || 'Claude').slice(0, 120);
     const pending: PendingAuthorization = {
       binding, requestId: null, transactionId, clientId: client.client_id, clientName,
-      redirectUri: params.redirectUri, challenge: params.codeChallenge, state: params.state,
+      redirectUri: params.redirectUri, challenge: params.codeChallenge, scope, state: params.state,
       ip, createdAt: this.now(), expiresAt: this.now() + PENDING_TTL_MS, claimed: false
     };
     // El insert ocurre antes de la primera llamada remota.
@@ -744,6 +777,9 @@ export class HebraOAuthProvider implements OAuthServerProvider {
 
     const account = this.accounts.findBySub(claims.sub);
     if (account?.state === 'removing') { reject('account_removing'); return; }
+    if (pending.scope === LIMITED_REQUEST_SCOPE) {
+      await this.offerLimitedConsent(pending, login, account, res, { burn, reject }); return;
+    }
     let binding: Binding | null = account?.state === 'active' ? account.binding : null;
     // Migración explícita del único legado: solo su dueño prueba su vínculo mientras no tenga.
     if (!binding) {
@@ -785,6 +821,27 @@ export class HebraOAuthProvider implements OAuthServerProvider {
   }
 
   /**
+   * La página de una conexión limitada (D31): qué puede leer, con lo que ofrece el directorio. Exige
+   * una biblioteca ya conectada: pedir menos permiso no da de alta una cuenta ni la renueva.
+   */
+  private async offerLimitedConsent(pending: PendingAuthorization, login: SumegoLogin, account: AccountRecord | null, res: Response,
+    end: { burn(): void; reject(result: string, reason?: string): void }): Promise<void> {
+    if (!this.organizationsOf) { end.reject('unavailable'); return; }
+    if (account?.state !== 'active') { end.burn(); sendLibraryNotConnectedPage(res); return; }
+    try { await this.requestSumegoFor(pending, account.binding); }
+    catch (failure) {
+      if (this.pairingRevokedBy(failure, account.binding)) { end.burn(); sendPairingRevokedPage(res, this.multiuser); return; }
+      end.reject('unavailable', failureReason(failure)); return;
+    }
+    const offered = await consentChoices(this.organizationsOf, account);
+    const formToken = randomBytes(32).toString('base64url');
+    login.choices = offered.choices;
+    login.formTokenHash = sha256(formToken);
+    logEvent({ event: 'oauth.sumego.callback', result: 'consent' });
+    sendLimitedConsentPage(res, { clientName: pending.clientName, email: login.email, formToken, redirectUri: pending.redirectUri, ...offered });
+  }
+
+  /**
    * `POST /oauth/sumego/consent` (SPEC.md §12.9, pasos 3 y 4): el «Permitir». El token de
    * formulario es de un uso y va con la cookie de la solicitud. Canjea en Lumbre
    * (`sumego/exchange`) con el ID token; desde la concesión, el camino de hoy. Los errores de
@@ -793,14 +850,16 @@ export class HebraOAuthProvider implements OAuthServerProvider {
   async handleSumegoConsent(req: Request, res: Response): Promise<void> {
     this.prune();
     if (!this.sumego) { res.status(404).type('text/plain').send('No encontrado.'); return; }
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const token = body.form_token;
-    if (Object.keys(body).length !== 1 || typeof token !== 'string' || !RANDOM_TOKEN.test(token)) { sendDeniedPage(res, 400); return; }
+    const { form_token: token, ...fields } = (req.body ?? {}) as Record<string, unknown>;
+    if (typeof token !== 'string' || !RANDOM_TOKEN.test(token)) { sendDeniedPage(res, 400); return; }
     const entry = this.pendingByFormToken(token);
     if (!entry || entry[1].expiresAt <= this.now()) { sendDeniedPage(res, 400); return; }
     const [key, pending] = entry;
     const login = pending.sumego!;
     if (!this.sameBrowser(req, login)) { sendDeniedPage(res, 400); return; }
+    const scope = consentedScope(login.choices, fields);
+    if (scope === null) { sendDeniedPage(res, 400); return; }
+    pending.scope = scope;
     // Un uso: desde aquí el mismo token ya no encuentra la solicitud, y la transacción se quema
     // pase lo que pase (por eso se borra la cookie).
     login.formTokenHash = null;
@@ -838,7 +897,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
       // Lumbre rechazó el ID token antes de consumirlo: sigue valiendo para un alta. O se revocó
       // entre el callback y el «Permitir», o este `sub` no era el dueño del legado que se probó.
       const notOwner = pending.legacyProbe === true && (status === 400 || status === 403);
-      if (this.multiuser && this.remotePairing && ((revoked && this.renewalReady()) || notOwner)) {
+      if (this.multiuser && this.remotePairing && scope === OAUTH_SCOPE && ((revoked && this.renewalReady()) || notOwner)) {
         login.idToken = idToken;
         login.refreshToken = authorization.refreshToken;
         pending.claimed = false;
@@ -911,7 +970,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     try { await this.assertAccountActive(account); }
     catch (error) { await this.grants.unstage(hash).catch(() => undefined); throw error; }
     this.pending.delete(key);
-    this.codes.set(hash, { clientId: pending.clientId, redirectUri: pending.redirectUri, challenge: pending.challenge,
+    this.codes.set(hash, { clientId: pending.clientId, redirectUri: pending.redirectUri, challenge: pending.challenge, scope: pending.scope,
       resource: this.resource, grant, issuedAt: this.now(), expiresAt: this.now() + CODE_TTL_MS,
       identity: sumego?.identity ?? null, sumego });
     const target = new URL(pending.redirectUri);
@@ -1280,7 +1339,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     if (sumego && !this.sealer) { await cleanup(); return fail(); }
     try {
       const { accessToken: _unused, ...metadata } = grant;
-      const issued = await this.tokens.issueFamily({ clientId: entry.clientId, scope: OAUTH_SCOPE, resource: entry.resource,
+      const issued = await this.tokens.issueFamily({ clientId: entry.clientId, scope: entry.scope, resource: entry.resource,
         grant: { ...metadata, active: true }, authorizedAt: entry.issuedAt, identity: entry.identity,
         sumego: sumego ? { sealedRefresh: this.sealer!.seal(sumego.refreshToken), renewedAt: sumego.refreshedAt } : null,
         loggedOut, authorize: () => this.assertAccountActive(account!) }, await this.revokedBefore(),
@@ -1377,10 +1436,11 @@ export class HebraOAuthProvider implements OAuthServerProvider {
    * fijar cabeceras desde el proveedor, así que el `Retry-After` de Lumbre no llega al cliente.
    */
   async exchangeRefreshToken(client: OAuthClientInformationFull, refreshToken: string, scopes?: string[], resource?: URL): Promise<OAuthTokens> {
-    this.checkScopes(scopes);
     if (!this.sameResource(resource)) throw new InvalidTargetError(`El resource debe ser ${this.resource}.`);
     const revokedBefore = await this.revokedBefore();
     const found = this.tokens.lookupRefresh(refreshToken, client.client_id, revokedBefore);
+    // Un refresh nunca cambia el alcance: ni lo amplía ni salta a otra organización (D31).
+    this.checkScopes(scopes, found?.scope ?? OAUTH_SCOPE);
     if (!found) return this.rejectRefresh(refreshToken, client.client_id, revokedBefore);
     return this.serializeRefresh(found.familyId, async () => {
       // Otro refresh de la familia pudo rotar este token mientras esperaba su turno.
@@ -1437,7 +1497,8 @@ export class HebraOAuthProvider implements OAuthServerProvider {
 
   async verifyAccessToken(token: string): Promise<AccountAuthInfo> {
     const verified = this.tokens.verifyAccess(token, await this.revokedBefore());
-    if (!verified) throw new InvalidTokenError('Token no válido.');
+    const reach = verified && reachOfScope(verified.scope);
+    if (!verified || !reach) throw new InvalidTokenError('Token no válido.');
     let account: AuthorizedAccount;
     try {
       const active = await this.active(verified.familyId, verified.grant, verified.identity, true);
@@ -1449,7 +1510,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
       throw new BackchannelError('unavailable');
     }
     return { token, clientId: verified.clientId, scopes: verified.scope.split(' '), expiresAt: verified.expiresAt,
-      resource: new URL(verified.resource), account };
+      resource: new URL(verified.resource), account, reach };
   }
 
   async revokeToken(client: OAuthClientInformationFull, request: OAuthTokenRevocationRequest): Promise<void> {

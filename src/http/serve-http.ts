@@ -277,6 +277,12 @@ export async function startServeHttp(options: StartServeHttpOptions): Promise<Se
         classifyLock: (account) => classifyWriterLock(accountDataDir(options.dataDir, account)) });
       const oauth = 'provider' in auth && 'lumbreOrigin' in auth ? auth as OAuthHttpAuth : null;
       if (!oauth) throw new ServeHttpError('auth_not_configured', 'La autenticación multiusuario no está disponible.');
+      const accountContexts = contexts;
+      // Las organizaciones que se ofrecen al autorizar una conexión limitada (D31).
+      oauth.provider.attachOrganizations((account) => accountContexts.use(account, async (ctx) => {
+        if (!ctx.directory) throw new Error('organizations_unavailable');
+        return (await ctx.directory()).directory.organizations.map(({ orgId, name }) => ({ orgId, name }));
+      }));
       remotePairing = await openRemotePairing({ dataDir: options.dataDir, registry: activeRegistry, provider: oauth.provider,
         lumbreOrigin: oauth.lumbreOrigin, fetcher: options.fetcher, lumbreIdentity: options.lumbreIdentity });
       removal = new AccountRemovalService({ dataDir: options.dataDir, registry: activeRegistry, contexts,

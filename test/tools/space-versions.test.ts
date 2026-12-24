@@ -42,7 +42,7 @@ const DIRECTORY: DirectoryView = {
           { accountId: BEA, role: 'admin', name: 'Bea' },
           { accountId: SELF, role: 'member', name: 'Yo' }
         ],
-        spaces: [{ spaceId: SPACE, name: 'Proyecto', granted: true }]
+        spaces: [{ spaceId: SPACE, name: 'Proyecto', granted: true, visibility: 'organization' }]
       }
     ],
     spaces: []

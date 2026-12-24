@@ -13,7 +13,7 @@
  *    `claude.ai` (incluido el CIMD oficial de Claude Code, loopback como Codex) o la URL oficial exacta de Codex, y se cachea 5 minutos.
  * 2. **DCR** (registro dinámico, RFC 7591, el `/register` del SDK): por si un cliente no
  *    usa CIMD. Los registros se reducen a clientes fijos: Claude, los tres conjuntos
- *    de hosts loopback de Codex, Mistral Vibe y Le Chat (su `client_name` constante y su
+ *    de hosts loopback de Codex, Mistral Vibe, Fragua (solo conexiones limitadas, D31) y Le Chat (su `client_name` constante y su
  *    callback exacto); no hay
  *    estado que guardar ni que crezca. Si el registro pide un `client_secret`, se sustituye por
  *    un cliente público
@@ -46,8 +46,17 @@ const CODEX_DCR_CLIENTS: Record<string, string[]> = {
 export const VIBE_DCR_CLIENT_ID = 'hebra-mcp-vibe';
 /** `client_name` constante del CLI de Vibe: el marcador de su DCR restringido. */
 export const VIBE_CLIENT_NAME = 'Mistral Vibe';
-/** Callback nativo de Vibe: solo `127.0.0.1`, nunca `localhost` (puerto relajado, RFC 8252). */
-export const VIBE_CALLBACK = 'http://127.0.0.1/callback';
+/** `client_id` fijo del DCR restringido del lanzador de Fragua (D31). */
+export const FRAGUA_DCR_CLIENT_ID = 'hebra-mcp-fragua';
+/** `client_name` constante del lanzador: el marcador de su DCR restringido. */
+export const FRAGUA_CLIENT_NAME = 'Fragua';
+/** Programas nativos con DCR restringido: el `client_name` que los marca, por `client_id`. */
+const NATIVE_DCR_CLIENTS: ReadonlyMap<string, string> = new Map([
+  [VIBE_DCR_CLIENT_ID, VIBE_CLIENT_NAME],
+  [FRAGUA_DCR_CLIENT_ID, FRAGUA_CLIENT_NAME]
+]);
+/** Su callback: solo `127.0.0.1`, nunca `localhost` (puerto relajado, RFC 8252). */
+const NATIVE_CALLBACK = 'http://127.0.0.1/callback';
 
 /** `client_id` fijo del DCR restringido de Le Chat (la web de Mistral). */
 export const LECHAT_DCR_CLIENT_ID = 'hebra-mcp-lechat';
@@ -86,21 +95,26 @@ export function isCodexCallback(uri: string): boolean {
   return match !== null && match[0] === uri && (match[2] === undefined || Number(match[2]) <= 65535);
 }
 
-/** Callback de Vibe: HTTP, `127.0.0.1` con puerto válido, ruta `/callback` y nada más. */
-export function isVibeCallback(uri: string): boolean {
+/** Callback de Vibe y de Fragua: HTTP, `127.0.0.1` con puerto válido, ruta `/callback` y nada más. */
+export function isNativeCallback(uri: string): boolean {
   const match = /^http:\/\/127\.0\.0\.1(?::([1-9][0-9]{0,4}))?\/callback$/.exec(uri);
   return match !== null && match[0] === uri && (match[1] === undefined || Number(match[1]) <= 65535);
 }
 
-/** Codex y Vibe conservan los hosts publicados/registrados; RFC 8252 solo relaja el puerto. */
+/** Fragua solo puede pedir una conexión limitada: no hay camino para que obtenga una entera (D31). */
+export function requiresLimitedConnection(clientId: string): boolean {
+  return clientId === FRAGUA_DCR_CLIENT_ID;
+}
+
+/** Codex, Vibe y Fragua conservan los hosts publicados/registrados; RFC 8252 solo relaja el puerto. */
 export function isAllowedRedirectUri(client: OAuthClientInformationFull, uri: string): boolean {
   if (uri === CLAUDE_CALLBACK) return client.redirect_uris.includes(CLAUDE_CALLBACK);
   if (client.client_id === LECHAT_DCR_CLIENT_ID) {
     return uri === LECHAT_CALLBACK && client.redirect_uris.includes(LECHAT_CALLBACK);
   }
-  if (client.client_id === VIBE_DCR_CLIENT_ID) {
-    return isVibeCallback(uri) && client.redirect_uris.some((registered) =>
-      isVibeCallback(registered) && redirectUriMatches(uri, registered));
+  if (NATIVE_DCR_CLIENTS.has(client.client_id)) {
+    return isNativeCallback(uri) && client.redirect_uris.some((registered) =>
+      isNativeCallback(registered) && redirectUriMatches(uri, registered));
   }
   if (client.client_id !== CODEX_CIMD_CLIENT_ID && client.client_id !== CLAUDE_CODE_CIMD_CLIENT_ID &&
       !Object.hasOwn(CODEX_DCR_CLIENTS, client.client_id)) return false;
@@ -110,7 +124,7 @@ export function isAllowedRedirectUri(client: OAuthClientInformationFull, uri: st
 
 /** Identidades cerradas aceptadas también en las concesiones autenticadas de Lumbre. */
 export function isAcceptableOAuthClientId(clientId: string): boolean {
-  return clientId === DCR_CLIENT_ID || clientId === VIBE_DCR_CLIENT_ID ||
+  return clientId === DCR_CLIENT_ID || NATIVE_DCR_CLIENTS.has(clientId) ||
     clientId === LECHAT_DCR_CLIENT_ID ||
     Object.hasOwn(CODEX_DCR_CLIENTS, clientId) || isAcceptableCimdClientId(clientId);
 }
@@ -184,7 +198,8 @@ export class ClaudeClientsStore implements OAuthRegisteredClientsStore {
 
   async getClient(clientId: string): Promise<OAuthClientInformationFull | undefined> {
     if (clientId === DCR_CLIENT_ID) return publicClient(DCR_CLIENT_ID, 'Claude');
-    if (clientId === VIBE_DCR_CLIENT_ID) return publicClient(VIBE_DCR_CLIENT_ID, VIBE_CLIENT_NAME, [VIBE_CALLBACK]);
+    const nativeName = NATIVE_DCR_CLIENTS.get(clientId);
+    if (nativeName !== undefined) return publicClient(clientId, nativeName, [NATIVE_CALLBACK]);
     if (Object.hasOwn(CODEX_DCR_CLIENTS, clientId)) return publicClient(clientId, 'Codex', CODEX_DCR_CLIENTS[clientId]!);
     if (clientId === LECHAT_DCR_CLIENT_ID) return publicClient(LECHAT_DCR_CLIENT_ID, LECHAT_DISPLAY_NAME, [LECHAT_CALLBACK]);
     if (!isAcceptableCimdClientId(clientId)) return undefined;
@@ -260,15 +275,17 @@ export class ClaudeClientsStore implements OAuthRegisteredClientsStore {
   ): Promise<OAuthClientInformationFull> {
     let registered = publicClient(DCR_CLIENT_ID, 'Claude');
     if (!client.redirect_uris.includes(CLAUDE_CALLBACK)) {
-      // Mistral Vibe, como Claude: DCR restringido al cliente fijo del servidor. Su
-      // marcador es el `client_name` constante del CLI; el resto de la metadata pedida
+      // Mistral Vibe y Fragua, como Claude: DCR restringido al cliente fijo del servidor. Su
+      // marcador es el `client_name` constante del programa; el resto de la metadata pedida
       // se descarta y los callbacks los decide el servidor (solo `127.0.0.1`).
-      if (client.client_name === VIBE_CLIENT_NAME) {
-        if (client.redirect_uris.length === 0 || !client.redirect_uris.every(isVibeCallback)) {
+      const native = [...NATIVE_DCR_CLIENTS].find(([, name]) => name === client.client_name);
+      if (native) {
+        const [nativeId, nativeName] = native;
+        if (client.redirect_uris.length === 0 || !client.redirect_uris.every(isNativeCallback)) {
           logEvent({ event: 'oauth.register', result: 'rejected' });
-          throw new InvalidClientMetadataError('Mistral Vibe solo registra callbacks nativos en 127.0.0.1 (SPEC.md §12.2).');
+          throw new InvalidClientMetadataError(`${nativeName} solo registra callbacks nativos en 127.0.0.1 (SPEC.md §12.2).`);
         }
-        registered = publicClient(VIBE_DCR_CLIENT_ID, VIBE_CLIENT_NAME, [VIBE_CALLBACK]);
+        registered = publicClient(nativeId, nativeName, [NATIVE_CALLBACK]);
       } else if (client.client_name === LECHAT_CLIENT_NAME || client.redirect_uris.includes(LECHAT_CALLBACK)) {
         // Le Chat: solo con su client_name Y exactamente su callback; ninguno de los dos vale solo.
         if (client.client_name !== LECHAT_CLIENT_NAME || client.redirect_uris.length !== 1 ||
@@ -286,7 +303,7 @@ export class ClaudeClientsStore implements OAuthRegisteredClientsStore {
           registered = publicClient(entry[0], 'Codex', entry[1]);
         } else {
           logEvent({ event: 'oauth.register', result: 'rejected' });
-          throw new InvalidClientMetadataError('Solo se admiten los callbacks de Claude, Codex, Mistral Vibe y Le Chat (SPEC.md §12.2).');
+          throw new InvalidClientMetadataError('Solo se admiten los callbacks de Claude, Codex, Mistral Vibe, Fragua y Le Chat (SPEC.md §12.2).');
         }
       }
     }

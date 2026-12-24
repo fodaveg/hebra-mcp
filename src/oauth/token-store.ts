@@ -543,12 +543,12 @@ export class TokenStore {
 
   /** Vínculo de la familia del refresh vigente, sin revelar el bearer upstream. */
   lookupRefresh(token: string, clientId: string, revokedBefore: number):
-    { familyId: string; grant: ActiveGrant; identity: FamilyIdentity | null } | null {
+    { familyId: string; scope: string; grant: ActiveGrant; identity: FamilyIdentity | null } | null {
     const match = REFRESH_PATTERN.exec(token);
     const family = match ? this.lookups().byId.get(match[1]!) : undefined;
     if (!family || family.clientId !== clientId || !this.alive(family, revokedBefore, this.now()) ||
       !sameHash(sha256(token), family.refreshHash)) return null;
-    return { familyId: family.id, grant: family.grant,
+    return { familyId: family.id, scope: family.scope, grant: family.grant,
       identity: family.sub === null ? null : { sub: family.sub, sid: family.sid } };
   }
 

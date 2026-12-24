@@ -12,11 +12,15 @@
  */
 import type { Response } from 'express';
 import { AGENT_REVOKED_REASON, AGENT_REVOKED_REMOTE_REASON, PAIRING_REVOKED_REASON, PAIRING_REVOKED_REMOTE_REASON } from '../status/pairing-revocation';
+import type { ConsentChoices } from './limited-consent';
 import { SUMEGO_CONSENT_PATH } from './sumego';
 
 const BASE_CSP = "default-src 'none'; form-action 'self'; style-src 'unsafe-inline'";
 const STYLE = 'body{font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:4rem auto;padding:0 1rem;color:#222}' +
   'button{font:inherit;padding:.6rem 1.4rem;border-radius:.4rem;border:0;background:#2a5bd7;color:#fff;cursor:pointer}' +
+  'fieldset{border:0;margin:0;padding:0}legend{padding:0;font-weight:600}' +
+  'label{display:flex;gap:.75rem;align-items:center;min-height:44px;margin:.5rem 0;padding:.6rem .9rem;border:1px solid #ccc;border-radius:.4rem;cursor:pointer;overflow-wrap:anywhere}' +
+  'label input{flex:none;width:1.1rem;height:1.1rem;margin:0}label small{display:block;color:#666}' +
   'dl{display:grid;grid-template-columns:auto 1fr;gap:.25rem 1rem}dt{color:#666}dd{margin:0}';
 
 function escapeHtml(value: string): string {
@@ -62,18 +66,45 @@ export interface ConsentPage {
   redirectUri: string;
 }
 
+export interface LimitedConsentPage extends Omit<ConsentPage, 'scope'>, ConsentChoices {}
+
+/** Qué aplicación pide acceso y, si se conoce su email, con qué cuenta se entró. */
+function whoRows(page: Pick<ConsentPage, 'clientName' | 'email'>): string {
+  const account = page.email ? `<dt>Cuenta</dt><dd>${escapeHtml(page.email)}</dd>` : '';
+  return `<dt>Aplicación</dt><dd>${escapeHtml(page.clientName)}</dd>${account}`;
+}
+
 /** Un solo botón «Permitir»; el token de formulario es de un uso y va ligado a la cookie. */
-export function sendConsentPage(res: Response, page: ConsentPage): void {
-  const who = page.email ? `<dt>Cuenta</dt><dd>${escapeHtml(page.email)}</dd>` : '';
-  const body = `<p><strong>${escapeHtml(page.clientName)}</strong> quiere acceder a tu biblioteca de Hebra.</p>` +
-    `<dl><dt>Aplicación</dt><dd>${escapeHtml(page.clientName)}</dd>${who}` +
-    `<dt>Alcance</dt><dd>${escapeHtml(page.scope)}, la biblioteca emparejada</dd></dl>` +
-    `<form method="post" action="${SUMEGO_CONSENT_PATH}">` +
-    `<input type="hidden" name="form_token" value="${escapeHtml(page.formToken)}">` +
+function sendConsentForm(res: Response, page: Pick<ConsentPage, 'formToken' | 'redirectUri'>, intro: string, fields = ''): void {
+  const body = `${intro}<form method="post" action="${SUMEGO_CONSENT_PATH}">` +
+    `<input type="hidden" name="form_token" value="${escapeHtml(page.formToken)}">${fields}` +
     `<p><button type="submit">Permitir</button></p></form>`;
   const target = cspSource(page.redirectUri);
   const csp = target ? BASE_CSP.replace("form-action 'self'", `form-action 'self' ${target}`) : BASE_CSP;
   send(res, 200, htmlDocument('Conectar con Hebra', body, 'same-origin'), csp, 'same-origin');
+}
+
+/** La conexión de siempre: la biblioteca entera. */
+export function sendConsentPage(res: Response, page: ConsentPage): void {
+  sendConsentForm(res, page, `<p><strong>${escapeHtml(page.clientName)}</strong> quiere acceder a tu biblioteca de Hebra.</p>` +
+    `<dl>${whoRows(page)}<dt>Alcance</dt><dd>${escapeHtml(page.scope)}, la biblioteca emparejada</dd></dl>`);
+}
+
+/** Conexión limitada (D31): la persona elige una sola cosa y ninguna viene marcada. */
+export function sendLimitedConsentPage(res: Response, page: LimitedConsentPage): void {
+  const options = page.choices.map(({ scope, label, detail }) =>
+    `<label><input type="radio" name="choice" value="${escapeHtml(scope)}" required>` +
+    `<span>${escapeHtml(label)}<small>${escapeHtml(detail)}</small></span></label>`).join('');
+  const missing = page.organizationsAvailable ? ''
+    : '<p>Ahora no se pueden leer tus organizaciones. Para elegir una, vuelve a conectar en unos minutos.</p>';
+  sendConsentForm(res, page, `<p><strong>${escapeHtml(page.clientName)}</strong> quiere leer tus notas de Hebra. No podrá cambiar nada.</p>` +
+    `<dl>${whoRows(page)}</dl>`, `<fieldset><legend>Qué puede leer</legend>${options}</fieldset>${missing}`);
+}
+
+/** Una conexión limitada lee una biblioteca ya conectada: no da de alta ninguna. */
+export function sendLibraryNotConnectedPage(res: Response): void {
+  send(res, 409, htmlDocument('Falta conectar Hebra', '<p>Esta cuenta aún no tiene su biblioteca en el conector de Hebra. ' +
+    'Conecta Hebra primero desde Claude o Codex y vuelve a intentarlo.</p>'));
 }
 
 /** El «Permitir» llegó tarde: Lumbre ya no aceptaría el ID token. «No disponible», sin redirigir. */

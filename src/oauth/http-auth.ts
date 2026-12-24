@@ -44,7 +44,8 @@ import { GrantSecrets } from './grants';
 import { readLoginConfig } from './login-config';
 import { LogoutJtiStore } from './logout-jtis';
 import { RevocationFile } from './owner';
-import { HebraOAuthProvider, OAUTH_SCOPE } from './provider';
+import { OAUTH_SCOPE } from './connection-scope';
+import { HebraOAuthProvider, type AccountAuthInfo } from './provider';
 import { SUMEGO_CALLBACK_PATH, SUMEGO_CONSENT_PATH, SUMEGO_LOGOUT_PATH, SumegoOidc } from './sumego';
 import { RefreshSealer } from './sumego-refresh';
 import { TokenStore } from './token-store';
@@ -183,8 +184,9 @@ export async function loadOAuthHttpAuth(
     accounts,
     lumbreOrigin: backchannel.appOrigin,
     account: options.multiuser ? (req: Request) => {
-      return (req as Request & { auth?: { account?: import('../accounts').AuthorizedAccount } }).auth?.account ?? null;
+      return (req as Request & { auth?: Partial<AccountAuthInfo> }).auth?.account ?? null;
     } : undefined,
+    reach: (req: Request) => (req as Request & { auth?: Partial<AccountAuthInfo> }).auth?.reach ?? null,
     install(app: Express) {
       // Antes del SDK: URL() normaliza aliases y su matcher ignora userinfo/hash.
       // También los errores de parámetros deben evitar redirects a esas URI.
@@ -260,7 +262,7 @@ export async function loadOAuthHttpAuth(
         res.status(401).json({ error: 'invalid_token' }); return;
       }
       void provider.verifyAccessToken(token).then((auth) => {
-        if (!auth.scopes.includes(OAUTH_SCOPE) || auth.expiresAt === undefined || auth.expiresAt < Date.now() / 1000) {
+        if (auth.expiresAt === undefined || auth.expiresAt < Date.now() / 1000) {
           res.setHeader('WWW-Authenticate', `Bearer error="invalid_token", scope="${OAUTH_SCOPE}", resource_metadata="${protectedResourceMetadataUrl(config)}"`);
           res.status(401).json({ error: 'invalid_token' }); return;
         }

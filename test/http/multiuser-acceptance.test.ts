@@ -18,7 +18,9 @@ import { httpConfigFor } from '../../src/http/config';
 import { startServeHttp, type ServeHttpHandle, type StartServeHttpOptions } from '../../src/http/serve-http';
 import { loadOAuthHttpAuth, DCR_CLIENT_ID } from '../../src/oauth';
 import type { ActiveGrant } from '../../src/oauth/backchannel';
+import { limitedScope } from '../../src/oauth/connection-scope';
 import { GrantSecrets } from '../../src/oauth/grants';
+import type { LimitedReach } from '../../src/server/access/reach';
 import { TokenStore, type IssuedTokens } from '../../src/oauth/token-store';
 import { MemorySecretStore, openFileSecretStore, writePairedSecrets } from '../../src/secrets';
 import { CapacityGate } from '../../src/accounts/capacity';
@@ -40,6 +42,8 @@ const json = (body: object, status = 200) => new Response(JSON.stringify(body), 
 });
 const RESOURCE = 'http://127.0.0.1/mcp';
 const SHARED_SPACE = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const ORG = 'a'.repeat(64);
+const OTHER_ORG = 'b'.repeat(64);
 
 type Principal = 'david' | 'mikel';
 type Value = Record<string, any>;
@@ -53,6 +57,7 @@ let beforeRenew: (() => Promise<void>) | undefined;
 let seed: JdHarness | undefined;
 let records: Record<Principal, AccountRecord>;
 let tokens: Record<Principal, IssuedTokens>;
+let limitedTokens: Record<Principal, Record<LimitedReach['kind'], IssuedTokens>>;
 let clients: Record<Principal, Client>;
 let granted: Map<string, ActiveGrant>;
 let offlineRemoval = false;
@@ -60,12 +65,47 @@ let removedCredentials: string[];
 let measured = false;
 let stderr: ReturnType<typeof vi.spyOn>;
 
-async function call(who: Principal, name: string, args: Value = {}) {
-  const result = await clients[who].callTool({ name, arguments: args }) as CallToolResult;
+function call(who: Principal, name: string, args: Value = {}) {
+  return callWith(clients[who], name, args);
+}
+
+async function callWith(client: Client, name: string, args: Value = {}) {
+  const result = await client.callTool({ name, arguments: args }) as CallToolResult;
   const textBlocks = result.content.filter((block) => block.type === 'text');
   const first = textBlocks.length > 1 && name !== 'hebra_read_attachment' ? textBlocks[1] : textBlocks[0];
   if (!first || first.type !== 'text') throw new Error('missing_tool_response');
   return { isError: result.isError === true, value: JSON.parse(first.text) as Value, text: textOf(result) };
+}
+
+/** Un espacio de prueba: su bóveda y su clave salen de un byte. */
+interface SpaceFixture { spaceId: string; seedByte: number }
+const vaultOf = ({ seedByte }: SpaceFixture) => String(seedByte).repeat(16);
+const keyOf = ({ seedByte }: SpaceFixture) => new Uint8Array(32).fill(seedByte);
+
+/** Sella para el agente de cada espacio la concesión que daría la persona desde la app. */
+async function grantSpaces(who: Principal, spaces: SpaceFixture[]): Promise<void> {
+  expect((await call(who, 'hebra_list_spaces')).isError).toBe(false);
+  const { credentialId } = connections[who];
+  const registered = relay!.agentKeys.get(credentialId)!;
+  relay!.agentSpaces.set(credentialId, await Promise.all(spaces.map(async (space) => ({
+    spaceId: space.spaceId, syncVaultId: vaultOf(space),
+    grant: await sealAgentSpaceGrant({ binding: { spaceId: space.spaceId, syncVaultId: vaultOf(space),
+      accountId: registered.accountId, credentialId, deviceId: registered.deviceId, keyId: registered.keyId },
+    publicKey: validatePublicJwk(registered.publicKey), spaceKey: keyOf(space) })
+  }))));
+}
+
+/** Una nota ya subida a un espacio, cifrada con su clave. */
+async function postSpaceNote(space: SpaceFixture, id: string, body: string): Promise<void> {
+  const syncVaultId = vaultOf(space);
+  const recordKey = await deriveRecordKey({ vaultKey: keyOf(space), syncVaultId, keyEpoch: 1 });
+  const encoded = await encodeRecordEnvelope({ recordKey, syncVaultId, recordId: id,
+    fields: { kind: 'note', folderId: 'root', body,
+      favorite: false, createdAt: 1, updatedAt: 1, trashedAt: null,
+      conflictOf: null, conflictAt: null, conflictDevice: null },
+    authorship: { authorId: hash('hebra-account:david'), minClient: 2 } });
+  await relay!.relayFor(syncVaultId).postRecords(syncVaultId, [{ id, baseRev: null,
+    deleted: false, envelope: encoded.envelope, objectIds: [] }]);
 }
 
 beforeEach(async () => {
@@ -81,6 +121,7 @@ beforeEach(async () => {
   const grantSecrets = await GrantSecrets.open(secretStore, []);
   records = {} as typeof records;
   tokens = {} as typeof tokens;
+  limitedTokens = {} as typeof limitedTokens;
   clients = {} as typeof clients;
   granted = new Map();
   removedCredentials = [];
@@ -116,9 +157,12 @@ beforeEach(async () => {
     });
     const bearer = hash(`upstream-${who}`);
     granted.set(bearer, grant);
-    tokens[who] = await tokenStore.issueFamily({ clientId: grant.clientId, scope: grant.scope,
+    const issue = (scope: string) => tokenStore.issueFamily({ clientId: grant.clientId, scope,
       resource: RESOURCE, grant, authorizedAt: Date.now(), identity: { sub: who, sid: `sid-${who}` } },
     0, (id, live) => grantSecrets.set(id, bearer, live));
+    tokens[who] = await issue(grant.scope);
+    limitedTokens[who] = { personal: await issue(limitedScope({ kind: 'personal' })),
+      organization: await issue(limitedScope({ kind: 'organization', orgId: ORG })) };
   }
   serveOptions = { dataDir: root, secrets: secretStore, multiuser: true,
     config: httpConfigFor('http://127.0.0.1', 0), version: '0.0.0-acceptance',
@@ -282,26 +326,11 @@ describe('acceptance multiusuario por HTTP, con bibliotecas reales y relé sint�
 
   it('el mismo espacio autorizado abre sus sobres para A y B; apagar B corta solo ese acceso y no abre el personal de A', async () => {
     relayOnline = true;
-    const sharedVault = '22'.repeat(16);
-    const sharedKey = new Uint8Array(32).fill(22);
     const id = seed!.test.library.publicNote2Id;
-    const recordKey = await deriveRecordKey({ vaultKey: sharedKey, syncVaultId: sharedVault, keyEpoch: 1 });
-    const encoded = await encodeRecordEnvelope({ recordKey, syncVaultId: sharedVault, recordId: id,
-      fields: { kind: 'note', folderId: 'root', body: '# COMPARTIDO_PERMITIDO\nSOLO_ESPACIO',
-        favorite: false, createdAt: 1, updatedAt: 1, trashedAt: null,
-        conflictOf: null, conflictAt: null, conflictDevice: null },
-      authorship: { authorId: hash('hebra-account:david'), minClient: 2 } });
-    await relay!.relayFor(sharedVault).postRecords(sharedVault, [{ id, baseRev: null,
-      deleted: false, envelope: encoded.envelope, objectIds: [] }]);
+    const space = { spaceId: SHARED_SPACE, seedByte: 22 };
+    await postSpaceNote(space, id, '# COMPARTIDO_PERMITIDO\nSOLO_ESPACIO');
     for (const who of ['david', 'mikel'] as const) {
-      expect((await call(who, 'hebra_list_spaces')).isError).toBe(false);
-      const registered = relay!.agentKeys.get(connections[who].credentialId)!;
-      const grant = await sealAgentSpaceGrant({ binding: { spaceId: SHARED_SPACE, syncVaultId: sharedVault,
-        accountId: registered.accountId, credentialId: connections[who].credentialId,
-        deviceId: registered.deviceId, keyId: registered.keyId },
-        publicKey: validatePublicJwk(registered.publicKey), spaceKey: sharedKey });
-      relay!.agentSpaces.set(connections[who].credentialId,
-        [{ spaceId: SHARED_SPACE, syncVaultId: sharedVault, grant }]);
+      await grantSpaces(who, [space]);
       const shared = await call(who, 'hebra_read_note', { id, space: SHARED_SPACE });
       expect(shared.isError).toBe(false);
       expect(shared.value.body).toContain('COMPARTIDO_PERMITIDO');
@@ -323,17 +352,7 @@ describe('acceptance multiusuario por HTTP, con bibliotecas reales y relé sint�
 
   it('hebra_import_office: la conversión espera en el turno de la cuenta real, en su personal y en un espacio, y suelta la reserva aunque falle', async () => {
     relayOnline = true;
-    const sharedVault = '22'.repeat(16);
-    for (const who of ['david', 'mikel'] as const) {
-      expect((await call(who, 'hebra_list_spaces')).isError).toBe(false);
-      const registered = relay!.agentKeys.get(connections[who].credentialId)!;
-      const grant = await sealAgentSpaceGrant({ binding: { spaceId: SHARED_SPACE, syncVaultId: sharedVault,
-        accountId: registered.accountId, credentialId: connections[who].credentialId,
-        deviceId: registered.deviceId, keyId: registered.keyId },
-        publicKey: validatePublicJwk(registered.publicKey), spaceKey: new Uint8Array(32).fill(22) });
-      relay!.agentSpaces.set(connections[who].credentialId,
-        [{ spaceId: SHARED_SPACE, syncVaultId: sharedVault, grant }]);
-    }
+    for (const who of ['david', 'mikel'] as const) await grantSpaces(who, [{ spaceId: SHARED_SPACE, seedByte: 22 }]);
     const admits: Array<{ process: boolean; bytes: number | undefined; key: string | undefined }> = [];
     const original = CapacityGate.prototype.admit;
     const spy = vi.spyOn(CapacityGate.prototype, 'admit').mockImplementation(function (this: CapacityGate, signal, bytes, key) {
@@ -494,5 +513,181 @@ describe('acceptance multiusuario por HTTP, con bibliotecas reales y relé sint�
     relay!.requested.length = 0;
     expect(await handle.sweep!.runOnce()).toMatchObject({ uploaded: 0, kept: 0, skipped: pending.entries.length });
     expect(relay!.requested).toEqual([]);
+  });
+});
+
+/**
+ * D31 (SPEC.md §12.11): una conexión que solo lee lo personal o lo de una organización. David tiene
+ * concesión en todos los espacios menos en `apagado`, así que lo que se rechaza lo rechaza el límite
+ * de la conexión: la de siempre, con la misma concesión, sí los lee.
+ */
+describe('conexiones limitadas por contexto', () => {
+  const SPACES = {
+    abierto: { spaceId: SHARED_SPACE, seedByte: 22 },
+    restringido: { spaceId: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000002', seedByte: 33 },
+    sinNombre: { spaceId: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000003', seedByte: 44 },
+    apagado: { spaceId: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000004', seedByte: 55 },
+    otraOrganizacion: { spaceId: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000005', seedByte: 66 },
+    suelto: { spaceId: 'aaaaaaaa-aaaa-4aaa-8aaa-000000000006', seedByte: 77 }
+  } as const;
+  const NOTE = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const PERSONAL_MARK = 'MARCA_PERSONAL_DE_DAVID';
+  const DENIED = { isError: true, value: { error: 'space_access_denied' } };
+  const markOf = (space: string) => `MARCA_ESPACIO_${space}`;
+
+  let limited: Record<Principal, Record<LimitedReach['kind'], Client>>;
+  let personalNote: string;
+
+  const entry = (space: SpaceFixture, name: string | null, visibility: string, isGranted = true) =>
+    ({ spaceId: space.spaceId, name, granted: isGranted, visibility });
+
+  function directory(openVisibility = 'organization') {
+    const members = [{ accountId: hash('hebra-account:david'), role: 'admin' }, { accountId: hash('hebra-account:mikel'), role: 'member' }];
+    return {
+      organizations: [
+        { orgId: ORG, name: 'Dualhand', members, spaces: [
+          entry(SPACES.abierto, 'Equipo', openVisibility), entry(SPACES.restringido, 'Dirección', 'restricted'),
+          entry(SPACES.sinNombre, null, 'organization'), entry(SPACES.apagado, 'Archivo', 'organization', false)] },
+        { orgId: OTHER_ORG, name: 'Otra', members, spaces: [entry(SPACES.otraOrganizacion, 'Ajeno', 'organization')] }
+      ],
+      spaces: [{ spaceId: SPACES.suelto.spaceId, name: 'Suelto', granted: true }]
+    };
+  }
+
+  beforeEach(async () => {
+    relayOnline = true;
+    const { apagado, ...conConcesion } = SPACES;
+    for (const [name, space] of Object.entries(SPACES)) await postSpaceNote(space, NOTE, `# ${markOf(name)}`);
+    await grantSpaces('david', Object.values(conConcesion));
+    // Mikel es de la misma organización, pero solo ha dado a su agente el espacio restringido.
+    await grantSpaces('mikel', [SPACES.restringido]);
+    for (const who of ['david', 'mikel'] as const) relay!.agentDirectories.set(connections[who].credentialId, directory());
+    personalNote = (await call('david', 'hebra_create_note', { body: `# ${PERSONAL_MARK}`, operationId: 'marca' })).value.id;
+    const connect = (token: IssuedTokens) => connectHttpClient(`http://127.0.0.1:${handle!.port}`, token.accessToken);
+    limited = {} as typeof limited;
+    for (const who of ['david', 'mikel'] as const) {
+      limited[who] = { personal: await connect(limitedTokens[who].personal), organization: await connect(limitedTokens[who].organization) };
+    }
+  });
+  afterEach(async () => {
+    for (const { personal, organization } of Object.values(limited)) { await personal.close(); await organization.close(); }
+  });
+
+  it('organización: lee el espacio abierto y solo ese sale en la lista', async () => {
+    const client = limited.david.organization;
+    const read = await callWith(client, 'hebra_read_note', { id: NOTE, space: SPACES.abierto.spaceId });
+    expect(read.value.body).toContain(markOf('abierto'));
+    const listed = await callWith(client, 'hebra_list_spaces');
+    expect(listed.value.spaces.map((space: Value) => space.spaceId)).toEqual([SPACES.abierto.spaceId]);
+    for (const hidden of ['Dirección', 'Archivo', 'Otra', 'Ajeno', 'Suelto']) expect(listed.text).not.toContain(hidden);
+  });
+
+  it('organización: restringido, sin nombre, sin concesión, de otra o suelto se rechazan igual que uno inexistente', async () => {
+    const client = limited.david.organization;
+    const missing = await callWith(client, 'hebra_read_note', { id: NOTE, space: 'ffffffff-ffff-4fff-8fff-ffffffffffff' });
+    expect(missing).toMatchObject(DENIED);
+    const { abierto, ...forbidden } = SPACES;
+    for (const [name, space] of Object.entries(forbidden)) {
+      for (const [tool, args] of [['hebra_read_note', { id: NOTE }], ['hebra_search', { query: 'MARCA' }], ['hebra_list_notes', {}]] as const) {
+        expect(await callWith(client, tool, { ...args, space: space.spaceId }), `${tool} ${name}`).toEqual(missing);
+      }
+    }
+    // El límite es de la conexión: la de siempre los sigue leyendo con esa misma concesión.
+    for (const name of ['restringido', 'sinNombre', 'otraOrganizacion', 'suelto'] as const) {
+      expect((await call('david', 'hebra_read_note', { id: NOTE, space: SPACES[name].spaceId })).value.body).toContain(markOf(name));
+    }
+  });
+
+  it('organización: nunca la biblioteca personal, ni omitiendo `space` ni pidiendo `personal`', async () => {
+    const client = limited.david.organization;
+    expect(await callWith(client, 'hebra_read_note', { id: personalNote }))
+      .toMatchObject({ isError: true, value: { error: 'space_access_denied', reason: 'space_required' } });
+    expect(await callWith(client, 'hebra_read_note', { id: personalNote, space: 'personal' })).toMatchObject(DENIED);
+    const search = await callWith(client, 'hebra_search', { query: PERSONAL_MARK, space: SPACES.abierto.spaceId });
+    expect(search.value).toMatchObject({ results: [] });
+  });
+
+  it('personal: lee lo suyo y ningún espacio, tampoco los que tienen concesión', async () => {
+    const client = limited.david.personal;
+    expect((await callWith(client, 'hebra_read_note', { id: personalNote })).value.body).toContain(PERSONAL_MARK);
+    for (const space of [...Object.values(SPACES).map(({ spaceId }) => spaceId), 'personal']) {
+      expect(await callWith(client, 'hebra_read_note', { id: NOTE, space })).toMatchObject(DENIED);
+    }
+    expect((await callWith(client, 'hebra_search', { query: 'MARCA_ESPACIO' })).value).toMatchObject({ results: [] });
+    expect((await client.listTools()).tools.map(({ name }) => name)).not.toContain('hebra_list_spaces');
+  });
+
+  it('dos personas de la misma organización: cada una lee solo con su propia concesión', async () => {
+    const mikel = limited.mikel.organization;
+    expect((await callWith(limited.david.organization, 'hebra_read_note', { id: NOTE, space: SPACES.abierto.spaceId })).isError).toBe(false);
+    // El directorio de Mikel dice `granted`, pero el catálogo de concesiones no lo trae: no abre.
+    expect(await callWith(mikel, 'hebra_read_note', { id: NOTE, space: SPACES.abierto.spaceId })).toMatchObject(DENIED);
+    // Su concesión en el restringido vale para su conexión de siempre, no para la de la organización.
+    expect((await call('mikel', 'hebra_read_note', { id: NOTE, space: SPACES.restringido.spaceId })).isError).toBe(false);
+    expect(await callWith(mikel, 'hebra_read_note', { id: NOTE, space: SPACES.restringido.spaceId })).toMatchObject(DENIED);
+    expect((await callWith(mikel, 'hebra_list_spaces')).value.spaces)
+      .toEqual([expect.objectContaining({ spaceId: SPACES.abierto.spaceId, granted: false })]);
+    const stolen = await callWith(limited.mikel.personal, 'hebra_read_note', { id: personalNote });
+    expect(stolen.isError).toBe(true);
+    expect(stolen.text).not.toContain(PERSONAL_MARK);
+  });
+
+  it('escribir no existe en ninguna de las dos, y la nota queda igual', async () => {
+    const attempts = [
+      [limited.david.personal, { id: personalNote }], [limited.david.organization, { id: NOTE, space: SPACES.abierto.spaceId }]
+    ] as const;
+    for (const [client, target] of attempts) {
+      const before = await callWith(client, 'hebra_read_note', target);
+      for (const name of ['hebra_append_to_note', 'hebra_create_note', 'hebra_edit_note', 'hebra_trash_note', 'hebra_move_note']) {
+        const wrote = await client.callTool({ name, arguments: { ...target, text: 'INTRUSION', body: 'INTRUSION' } })
+          .then((result) => result.isError !== true, () => false);
+        expect(wrote, name).toBe(false);
+      }
+      expect(await callWith(client, 'hebra_read_note', target)).toEqual(before);
+    }
+  });
+
+  it('restringir el espacio a mitad de una llamada no deja salir lo ya leído', async () => {
+    const { credentialId } = connections.david;
+    const seen: string[] = [];
+    const get = vi.spyOn(relay!.agentDirectories, 'get').mockImplementation(() => {
+      const visibility = seen.length === 0 ? 'organization' : 'restricted';
+      seen.push(visibility);
+      return directory(visibility);
+    });
+    onTestFinished(() => get.mockRestore());
+    const cut = await callWith(limited.david.organization, 'hebra_read_note', { id: NOTE, space: SPACES.abierto.spaceId });
+    expect(seen).toEqual(['organization', 'restricted']);
+    expect(cut).toMatchObject(DENIED);
+    expect(cut.text).not.toContain(markOf('abierto'));
+    expect(relay!.agentSpaces.get(credentialId)).toHaveLength(5);
+  });
+
+  it('retirar la concesión o apagar el espacio vale desde la llamada siguiente', async () => {
+    const args = { id: NOTE, space: SPACES.abierto.spaceId };
+    const client = limited.david.organization;
+    expect((await callWith(client, 'hebra_read_note', args)).isError).toBe(false);
+    relay!.agentSpaces.set(connections.david.credentialId, []);
+    const denied = await callWith(client, 'hebra_read_note', args);
+    expect(denied).toMatchObject(DENIED);
+    expect(denied.text).not.toContain(markOf('abierto'));
+    expect((await callWith(client, 'hebra_list_spaces')).value.spaces)
+      .toEqual([expect.objectContaining({ spaceId: SPACES.abierto.spaceId, granted: false })]);
+  });
+
+  it('un relé que no dice la visibilidad, o sin directorio, no deja leer ningún espacio; lo demás sigue', async () => {
+    const { credentialId } = connections.david;
+    const args = { id: NOTE, space: SPACES.abierto.spaceId };
+    const silent = directory();
+    for (const organization of silent.organizations) {
+      for (const space of organization.spaces) delete (space as { visibility?: string }).visibility;
+    }
+    relay!.agentDirectories.set(credentialId, silent);
+    expect(await callWith(limited.david.organization, 'hebra_read_note', args)).toMatchObject(DENIED);
+    relay!.agentDirectories.delete(credentialId);
+    expect(await callWith(limited.david.organization, 'hebra_read_note', args))
+      .toMatchObject({ isError: true, value: { error: 'organizations_unavailable' } });
+    expect((await callWith(limited.david.personal, 'hebra_read_note', { id: personalNote })).isError).toBe(false);
+    expect((await call('david', 'hebra_read_note', args)).isError).toBe(false);
   });
 });

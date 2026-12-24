@@ -1,7 +1,7 @@
 /** Contrato cerrado del consentimiento Hebra MCP con Lumbre. */
 import { parsePublicOrigin } from '../http/config';
 import { isAcceptableOAuthClientId } from './clients';
-import { OAUTH_SCOPE } from './provider';
+import { OAUTH_SCOPE } from './connection-scope';
 
 /**
  * Origen de Lumbre si no se configura `LUMBRE_APP_ORIGIN` (H36 del audit del 17 oct 2026).

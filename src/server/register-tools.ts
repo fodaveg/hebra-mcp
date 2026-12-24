@@ -40,6 +40,8 @@ import { reportException, reportServiceWarning, serviceWarningOf } from '../log/
 import { ContextUnavailableError } from '../accounts/capacity';
 import { PrivacyConfigUnreadable } from '../privacy/config-source';
 import { runListOrganizations, runListSpaces } from '../spaces/directory';
+import type { ConnectionAccess } from './access/connection-access';
+import { fullAccess } from './access/full-access';
 import {
   resolveToolContext,
   usageOf,
@@ -629,20 +631,34 @@ export interface RegisterToolsOptions {
    *  helper de equivalencia para correr una herramienta `'lazy'` también con `'all'` y
    *  comparar. Producción no lo pasa nunca. */
   forcePrivacyLoad?: ToolPrivacyLoad;
+  /** Lo que alcanza la conexión (D31). Sin él, todo. */
+  access?: ConnectionAccess;
+}
+
+/** `registerTool` de `server`, que retira al momento lo que la conexión no alcanza. */
+function offeredOnly(server: McpServer, access: ConnectionAccess): Pick<McpServer, 'registerTool'> {
+  const registerTool: McpServer['registerTool'] = (name, config, handler) => {
+    const tool = server.registerTool(name, config, handler);
+    if (!access.offers(name)) tool.remove();
+    return tool;
+  };
+  return { registerTool };
 }
 
 export function registerTools(
-  server: McpServer,
+  mcp: McpServer,
   ctx: ServerContext,
   version = 'unknown',
   options: RegisterToolsOptions = {}
 ): void {
-  const space = z.string().max(200).optional().describe('UUID de un espacio de hebra_list_spaces con `granted: true`; personal u omitido = biblioteca personal.');
+  const access = options.access ?? fullAccess(ctx);
+  const server = offeredOnly(mcp, access);
+  const space = z.string().max(200).optional().describe(access.spaceHint);
   const scoped = <T extends Record<string, unknown>>(shape: T) => ({ ...shape, space });
   const gatedNames = new Set<string>();
-  gatedByServer.set(server, gatedNames);
+  gatedByServer.set(mcp, gatedNames);
   const declaredLoads = new Map<string, ToolPrivacyLoad>();
-  privacyLoadByServer.set(server, declaredLoads);
+  privacyLoadByServer.set(mcp, declaredLoads);
   /** El manejador de una herramienta, por la puerta final con su política y su carga del
    *  filtro de privados (`GatedOptions`). */
   function gated<Input>(
@@ -659,17 +675,7 @@ export function registerTools(
     const invoke = async (input: Input): Promise<ReturnType<typeof toOkResult>> => {
       try {
         const { space, ...fields } = (input ?? {}) as Record<string, unknown>;
-        let selected = ctx;
-        // Solo el literal exacto `personal` (u omitirlo) elige la biblioteca personal, que
-        // no consulta al relé. Cualquier otro valor es un UUID que valida `resolve` (la
-        // primera consulta fresca de esta invocación; la segunda, al aceptar en `runTool`).
-        if (space !== undefined && space !== 'personal') {
-          if (typeof space !== 'string' || !ctx.spaces) throw new ToolError('space_access_denied');
-          // El rechazo de JD va ANTES de abrir el espacio: no cuesta una consulta fresca al
-          // relé ni una apertura (MCR-06) y no revela nada de él.
-          if (name.startsWith('hebra_jd_')) throw new ToolError('space_not_supported');
-          selected = await ctx.spaces.resolve(space);
-        }
+        const selected = await access.select(name, space);
         const result = await runTool(selected, name,
           typeof policy === 'function' ? policy(fields, selected) : policy, privacyLoad,
           (toolCtx) => run(toolCtx, fields as Input, selected));

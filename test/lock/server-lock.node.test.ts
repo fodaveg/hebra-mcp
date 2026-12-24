@@ -137,7 +137,7 @@ function serverOptions(dataDir: string, auth: OAuthHttpAuth) {
 async function multiuserAuth(dataDir: string): Promise<OAuthHttpAuth> {
   const registry = await AccountRegistry.open(dataDir);
   return { ...staticBearerAuth('token'), accounts: registry,
-    provider: { attachRemotePairing() {}, invalidateAccount: async () => 0 },
+    provider: { attachRemotePairing() {}, attachOrganizations() {}, invalidateAccount: async () => 0 },
     lumbreOrigin: 'https://app.lumbre.pro' } as unknown as OAuthHttpAuth;
 }
 

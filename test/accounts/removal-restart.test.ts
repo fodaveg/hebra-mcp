@@ -319,7 +319,7 @@ describe('startServeHttp tras un SIGKILL con el PID repetido', () => {
 
     const registry = await AccountRegistry.open(f.dataDir);
     const auth = { ...staticBearerAuth('token'), accounts: registry,
-      provider: { attachRemotePairing() {}, invalidateAccount: async () => 0 },
+      provider: { attachRemotePairing() {}, attachOrganizations() {}, invalidateAccount: async () => 0 },
       lumbreOrigin: 'https://app.lumbre.pro' } as unknown as OAuthHttpAuth;
     const fetcher = vi.fn(async () => new Response(JSON.stringify({ ok: true }),
       { status: 200, headers: { 'content-type': 'application/json' } }));

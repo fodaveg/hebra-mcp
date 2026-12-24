@@ -251,21 +251,21 @@ function pkce(): { verifier: string; challenge: string } {
   return { verifier, challenge: s256(verifier) };
 }
 
-async function authorize(challenge: string): Promise<Response> {
+async function authorize(challenge: string, params: Record<string, string> = {}): Promise<Response> {
   const url = new URL(`${app.origin}/authorize`);
   for (const [key, value] of Object.entries({ response_type: 'code', client_id: DCR_CLIENT_ID, redirect_uri: CLAUDE_CALLBACK,
     code_challenge_method: 'S256', code_challenge: challenge, scope: 'hebra:mcp', resource: app.config.resourceUrl,
-    state: 'estado' })) url.searchParams.set(key, value);
+    state: 'estado', ...params })) url.searchParams.set(key, value);
   return fetch(url, { redirect: 'manual' });
 }
 
 interface Login { state: string; cookie: string; code: string; verifier: string }
 
 /** `/authorize` hasta Sumego: el 302, la cookie y un código de Sumego listo para el callback. */
-async function startLogin(): Promise<Login> {
+async function startLogin(params: Record<string, string> = {}): Promise<Login> {
   const { verifier, challenge } = pkce();
   const requestsBefore = requestBodies.length;
-  const res = await authorize(challenge);
+  const res = await authorize(challenge, params);
   expect(res.status).toBe(302);
   const location = new URL(res.headers.get('location')!);
   expect(`${location.origin}${location.pathname}`).toBe(`${issuer}/authorize`);
@@ -295,10 +295,10 @@ function callback(params: Record<string, string>, cookie?: string): Promise<Resp
   return fetch(url, { redirect: 'manual', headers: cookie ? { cookie } : {} });
 }
 
-function consent(formToken: string, cookie?: string, origin?: string): Promise<Response> {
+function consent(formToken: string, cookie?: string, origin?: string, fields: Record<string, string> = {}): Promise<Response> {
   return fetch(`${app.origin}/oauth/sumego/consent`, { method: 'POST', redirect: 'manual',
     headers: { 'content-type': 'application/x-www-form-urlencoded', ...(cookie ? { cookie } : {}), ...(origin ? { origin } : {}) },
-    body: new URLSearchParams({ form_token: formToken }) });
+    body: new URLSearchParams({ form_token: formToken, ...fields }) });
 }
 
 function formTokenOf(html: string): string {
@@ -314,10 +314,16 @@ async function toConsent(login?: Login): Promise<{ login: Login; formToken: stri
   return { login: started, formToken: formTokenOf(html), page, html };
 }
 
+interface Tokens { access_token: string; refresh_token: string; scope?: string }
+
 /** Recorrido completo hasta los tokens de Hebra. */
-async function fullLogin(): Promise<{ access_token: string; refresh_token: string }> {
+async function fullLogin(): Promise<Tokens> {
   const { login, formToken } = await toConsent();
-  const approved = await consent(formToken, login.cookie);
+  return redeem(login, await consent(formToken, login.cookie));
+}
+
+/** Del «Permitir» aceptado a los tokens. */
+async function redeem(login: Login, approved: Response): Promise<Tokens> {
   expect(approved.status).toBe(302);
   const target = new URL(approved.headers.get('location')!);
   expect(`${target.origin}${target.pathname}`).toBe(CLAUDE_CALLBACK);
@@ -327,7 +333,7 @@ async function fullLogin(): Promise<{ access_token: string; refresh_token: strin
     body: new URLSearchParams({ client_id: DCR_CLIENT_ID, grant_type: 'authorization_code', code: target.searchParams.get('code')!,
       code_verifier: login.verifier, redirect_uri: CLAUDE_CALLBACK, resource: app.config.resourceUrl }) });
   expect(result.status).toBe(200);
-  return await result.json() as { access_token: string; refresh_token: string };
+  return await result.json() as Tokens;
 }
 
 async function families(): Promise<Array<{ sub: string | null; sid: string | null }>> {
@@ -809,6 +815,127 @@ describe('consentimiento', () => {
   });
 });
 
+describe('conexión limitada (D31)', () => {
+  const LIMITED = { scope: 'hebra:read' };
+  const PERSONAL = 'hebra:read:personal';
+  const ORG = 'a'.repeat(64);
+  const ORG_SCOPE = `hebra:read:org:${ORG}`;
+
+  /** La cuenta de la persona ya está conectada, como exige una conexión limitada. */
+  async function connectedAccount(): Promise<void> {
+    await fullLogin();
+    provider.attachOrganizations(async () => [{ orgId: ORG, name: 'Dualhand <b>' }]);
+  }
+
+  async function limitedLogin(choice: string): Promise<Tokens> {
+    const { login, formToken } = await toConsent(await startLogin(LIMITED));
+    return redeem(login, await consent(formToken, login.cookie, undefined, { choice }));
+  }
+
+  it('ofrece lo personal y cada organización, sin marcar ninguna y con los nombres escapados', async () => {
+    await connectedAccount();
+    const { html } = await toConsent(await startLogin(LIMITED));
+    expect([...html.matchAll(/name="choice" value="([^"]+)"/gu)].map((match) => match[1])).toEqual([PERSONAL, ORG_SCOPE]);
+    expect(html).not.toContain('checked');
+    expect(html).toContain('Dualhand &lt;b&gt;');
+    expect(html).not.toContain('hebra:mcp');
+  });
+
+  it.each([[PERSONAL, { kind: 'personal' }], [ORG_SCOPE, { kind: 'organization', orgId: ORG }]])(
+    'lo elegido queda en la familia y en la respuesta: %s', async (choice, reach) => {
+      await connectedAccount();
+      const tokens = await limitedLogin(choice);
+      expect(tokens.scope).toBe(choice);
+      expect(await provider.verifyAccessToken(tokens.access_token)).toMatchObject({ scopes: [choice], reach });
+    });
+
+  it('no acepta una opción que no se ofreció, ni ninguna, ni campos de más; la buena sigue valiendo', async () => {
+    await connectedAccount();
+    const { login, formToken } = await toConsent(await startLogin(LIMITED));
+    const rejected: Array<Record<string, string>> = [{}, { choice: 'hebra:mcp' }, { choice: 'hebra:read' },
+      { choice: `hebra:read:org:${'b'.repeat(64)}` }, { choice: PERSONAL, scope: 'hebra:mcp' }];
+    for (const fields of rejected) {
+      expect((await consent(formToken, login.cookie, undefined, fields)).status).toBe(400);
+    }
+    expect((await redeem(login, await consent(formToken, login.cookie, undefined, { choice: PERSONAL }))).scope).toBe(PERSONAL);
+  });
+
+  it('el consentimiento de siempre no admite elegir y sigue dando hebra:mcp', async () => {
+    await connectedAccount();
+    const { login, formToken } = await toConsent();
+    expect((await consent(formToken, login.cookie, undefined, { choice: PERSONAL })).status).toBe(400);
+    const tokens = await redeem(login, await consent(formToken, login.cookie));
+    expect(tokens.scope).toBe('hebra:mcp');
+    expect((await provider.verifyAccessToken(tokens.access_token)).reach).toEqual({ kind: 'full' });
+  });
+
+  it('un refresh conserva el alcance y no puede ampliarlo ni saltar a otro', async () => {
+    await connectedAccount();
+    const tokens = await limitedLogin(ORG_SCOPE);
+    for (const scope of ['hebra:mcp', PERSONAL, 'hebra:read', `hebra:read:org:${'b'.repeat(64)}`]) {
+      const denied = await refresh(tokens.refresh_token, { scope });
+      expect(denied.status).toBe(400);
+      expect(await denied.json()).toMatchObject({ error: 'invalid_scope' });
+    }
+    const renewed = await (await refresh(tokens.refresh_token)).json() as Tokens;
+    expect(renewed.scope).toBe(ORG_SCOPE);
+  });
+
+  it('sin organizaciones disponibles ofrece solo lo personal y lo dice', async () => {
+    await connectedAccount();
+    provider.attachOrganizations(async () => { throw new Error('organizations_unavailable'); });
+    const { html } = await toConsent(await startLogin(LIMITED));
+    expect(html).toContain(PERSONAL);
+    expect(html).not.toContain('hebra:read:org:');
+    expect(html).toContain('Ahora no se pueden leer tus organizaciones');
+  });
+
+  it('una cuenta sin biblioteca conectada no se da de alta desde aquí', async () => {
+    await connectedAccount();
+    const start = vi.fn(async () => '/lumbre/pairing/start');
+    provider.attachRemotePairing({ start, resumeIdentity: async () => undefined, abandon: async () => undefined });
+    currentSub = 'sumego|mikel'; currentSid = 'sesion-mikel';
+    const login = await startLogin(LIMITED);
+    const page = await callback({ code: login.code, state: login.state, iss: issuer }, login.cookie);
+    expect(page.status).toBe(409);
+    expect(await page.text()).toContain('Conecta Hebra primero');
+    expect(start).not.toHaveBeenCalled();
+    expect(accounts.findBySub('sumego|mikel')).toBeNull();
+  });
+
+  /** El `error` con el que `/authorize` devuelve al cliente. */
+  async function authorizeError(params: Record<string, string>): Promise<string | null> {
+    const res = await authorize(pkce().challenge, params);
+    return new URL(res.headers.get('location')!).searchParams.get('error');
+  }
+
+  it('mezclar los dos scopes o pedir uno ya concedido se rechaza', async () => {
+    await connectedAccount();
+    for (const scope of ['hebra:mcp hebra:read', PERSONAL, ORG_SCOPE]) {
+      expect(await authorizeError({ scope })).toBe('invalid_scope');
+    }
+  });
+
+  it('Fragua no puede pedir una conexión entera, ni callando el scope', async () => {
+    await connectedAccount();
+    const fragua = { client_id: 'hebra-mcp-fragua', redirect_uri: 'http://127.0.0.1:47823/callback' };
+    for (const scope of ['hebra:mcp', '']) expect(await authorizeError({ ...fragua, scope })).toBe('invalid_scope');
+    const allowed = await authorize(pkce().challenge, { ...fragua, ...LIMITED });
+    expect(new URL(allowed.headers.get('location')!).origin).toBe(issuer);
+  });
+
+  it('una familia con un scope que este servidor no conoce no entra', async () => {
+    await connectedAccount();
+    const tokens = await limitedLogin(PERSONAL);
+    const file = join(context.dataDir, OAUTH_TOKENS_FILE);
+    const saved = (await readFile(file, 'utf8')).replaceAll(PERSONAL, 'hebra:read:futuro');
+    await app.close();
+    await writeFile(file, saved);
+    await startApp();
+    await expect(provider.verifyAccessToken(tokens.access_token)).rejects.toThrow('Token no válido.');
+  });
+});
+
 describe('back-channel logout', () => {
   it('por sid corta solo esa sesión; por sub, todas las suyas', async () => {
     await fullLogin();
@@ -962,10 +1089,10 @@ describe('configuración', () => {
   }
 });
 
-function refresh(refreshToken: string): Promise<Response> {
+function refresh(refreshToken: string, params: Record<string, string> = {}): Promise<Response> {
   return fetch(`${app.origin}/token`, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({ client_id: DCR_CLIENT_ID, grant_type: 'refresh_token', refresh_token: refreshToken,
-      resource: app.config.resourceUrl }) });
+      resource: app.config.resourceUrl, ...params }) });
 }
 
 async function savedFamilies(): Promise<Array<Record<string, unknown>>> {

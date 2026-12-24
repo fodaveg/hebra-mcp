@@ -38,10 +38,12 @@ import express, {
   type Response
 } from 'express';
 import type { Router } from 'express';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { MAX_BATCH_SIZE } from '@modelcontextprotocol/sdk/server/requestBody.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { logEvent } from '../log/logger';
 import { buildMcpServer } from '../server/build-server';
+import { FULL_REACH, type ConnectionReach } from '../server/access/reach';
 import type { ServerContext } from '../server/context';
 import type { AccountContexts, AuthorizedAccount } from '../accounts';
 import { ContextUnavailableError } from '../accounts/capacity';
@@ -79,6 +81,8 @@ export interface HttpAuth {
   nullOriginPostPaths?: readonly string[];
   /** Cuenta que `requireAuth` ya validó. Ausente conserva el modo monousuario de tests. */
   account?(req: Request): AuthorizedAccount | null;
+  /** Lo que alcanza la conexión que `requireAuth` ya validó (D31); `null` no entra. */
+  reach?(req: Request): ConnectionReach | null;
 }
 
 export interface CreateHttpAppOptions {
@@ -274,11 +278,13 @@ export function createHttpApp(options: CreateHttpAppOptions): Express {
       sendJsonRpcError(res, 400, -32600, `El lote supera ${MAX_MCP_BATCH_MESSAGES} mensajes.`);
       return;
     }
+    const reach = auth.reach ? auth.reach(req) : FULL_REACH;
+    if (!reach) { sendJsonRpcError(res, 401, -32000, 'Token no válido.'); return; }
     const account = auth.account?.(req) ?? null;
     if (!account) {
       if (auth.account) { sendJsonRpcError(res, 401, -32000, 'Token no válido.'); return; }
       if (!ctx) { sendUnavailable(res, new Error('no_context')); return; }
-      void handleMcp(ctx, version, req, res);
+      void handleMcp(buildMcpServer(ctx, version, reach), req, res);
       return;
     }
     if (!options.contexts) { sendUnavailable(res, new Error('no_contexts')); return; }
@@ -287,14 +293,16 @@ export function createHttpApp(options: CreateHttpAppOptions): Express {
     res.once('close', () => gone.abort());
     void options.contexts.acquire(account).then(async (lease) => {
       try {
-        await lease.prepareSpaces(requestedSpaces(req.body), () => res.destroyed);
+        // Una conexión limitada abre cada espacio después de comprobar que lo alcanza, no antes.
+        const prepared = reach.kind === 'full' ? requestedSpaces(req.body) : [];
+        await lease.prepareSpaces(prepared, () => res.destroyed);
         if (res.destroyed) return;
         // Después de abrir: aparta la memoria de UNA llamada, para responder 503 antes de empezar
         // si no cabe; las demás apartan la suya al ejecutarse, cada una en el turno de la cuenta,
         // y la sueltan al terminar. Con el cliente ido, la que espera sale de la cola.
         await lease.admitCalls(requestedCalls(req.body), gone.signal);
         if (res.destroyed) return;
-        await handleMcp(lease.ctx, version, req, res);
+        await handleMcp(buildMcpServer(lease.ctx, version, reach), req, res);
       } finally { lease.release(); }
     }).catch((error: unknown) => {
       if (res.headersSent || (gone.signal.aborted && error === gone.signal.reason)) return;
@@ -347,11 +355,10 @@ export function createHttpApp(options: CreateHttpAppOptions): Express {
  * cuando la respuesta se envió o se cortó. No basta `handleRequest`: en modo JSON, con el
  * cliente ya desconectado, no resuelve nunca y retendría el contexto para siempre.
  */
-async function handleMcp(ctx: ServerContext, version: string, req: Request, res: Response): Promise<void> {
+async function handleMcp(server: McpServer, req: Request, res: Response): Promise<void> {
   // El cliente se fue mientras su contexto abría: no hay a quién responder.
   if (res.destroyed) return;
   const responseClosed = new Promise<void>((resolve) => res.once('close', () => resolve()));
-  const server = buildMcpServer(ctx, version);
   // `enableJsonResponse`: una respuesta JSON por petición, sin stream SSE (lumbre-mcp
   // igual). Las herramientas de hebra-mcp no mandan notificaciones a mitad de llamada.
   const transport = new StreamableHTTPServerTransport({
