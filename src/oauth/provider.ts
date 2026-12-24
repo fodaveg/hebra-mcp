@@ -1439,9 +1439,10 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     if (!this.sameResource(resource)) throw new InvalidTargetError(`El resource debe ser ${this.resource}.`);
     const revokedBefore = await this.revokedBefore();
     const found = this.tokens.lookupRefresh(refreshToken, client.client_id, revokedBefore);
-    // Un refresh nunca cambia el alcance: ni lo amplía ni salta a otra organización (D31).
-    this.checkScopes(scopes, found?.scope ?? OAUTH_SCOPE);
+    // Antes que el scope: uno ya usado corta su familia aunque la petición pida además otro alcance.
     if (!found) return this.rejectRefresh(refreshToken, client.client_id, revokedBefore);
+    // Un refresh nunca cambia el alcance: ni lo amplía ni salta a otra organización (D31).
+    this.checkScopes(scopes, found.scope);
     return this.serializeRefresh(found.familyId, async () => {
       // Otro refresh de la familia pudo rotar este token mientras esperaba su turno.
       const candidate = this.tokens.lookupRefresh(refreshToken, client.client_id, revokedBefore);

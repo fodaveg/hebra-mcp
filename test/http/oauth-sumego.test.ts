@@ -881,6 +881,18 @@ describe('conexión limitada (D31)', () => {
     expect(renewed.scope).toBe(ORG_SCOPE);
   });
 
+  it('repetir un refresh ya usado corta la familia limitada, venga con su scope o con otro', async () => {
+    await connectedAccount();
+    for (const scope of [ORG_SCOPE, 'hebra:mcp']) {
+      const tokens = await limitedLogin(ORG_SCOPE);
+      const renewed = await (await refresh(tokens.refresh_token)).json() as Tokens;
+      clockOffset += 31_000;
+      const replayed = await refresh(tokens.refresh_token, { scope });
+      expect(await replayed.json(), scope).toMatchObject({ error: 'invalid_grant' });
+      await expect(provider.verifyAccessToken(renewed.access_token), scope).rejects.toThrow();
+    }
+  });
+
   it('sin organizaciones disponibles ofrece solo lo personal y lo dice', async () => {
     await connectedAccount();
     provider.attachOrganizations(async () => { throw new Error('organizations_unavailable'); });

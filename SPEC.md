@@ -3330,7 +3330,8 @@ solo acepta una de las que ofreció. Si el directorio no responde, ofrece solo l
 - Exige una biblioteca ya conectada: si la cuenta no la tiene, lo dice y no empieza un alta.
 - Lo elegido es el `scope` de la familia, y el de la respuesta de `/token`: `hebra:read:personal` o
   `hebra:read:org:<orgId>`, con el `orgId` de `hebra_list_organizations`. Un refresh lo conserva y no
-  puede pedir otro (`invalid_scope`). Cambiar de contexto es volver a autorizar.
+  puede pedir otro (`invalid_scope`). Repetir uno ya usado corta la familia, pida el scope que pida.
+  Cambiar de contexto es volver a autorizar.
 - No se anuncia en `scopes_supported`: un cliente de hoy pediría los dos. Pedir los dos a la vez, o
   uno ya elegido, es `invalid_scope`. Con el login de Lumbre no existe.
 - El cliente `hebra-mcp-fragua` (`client_name` «Fragua», callback en `127.0.0.1`) solo puede pedir
@@ -3356,7 +3357,11 @@ abre su `space`:
 - Herramientas: una lista cerrada de lecturas (`src/server/access/read-tools.ts`); la conexión de
   organización suma `hebra_list_spaces`, que solo enseña los espacios de esa organización que cumplen
   las condiciones. Ninguna escribe. Fuera, aunque lean: `hebra_status`, la papelera, los autores,
-  `hebra_list_organizations` y Johnny.Decimal. Una herramienta nueva no entra hasta añadirla.
+  `hebra_list_organizations` y Johnny.Decimal. Una herramienta nueva no entra hasta añadirla. El
+  servidor no tiene recursos ni prompts: serían otra puerta sin este límite, y un test lo exige.
+- Lo que tarda en notarse una pérdida de acceso: una concesión retirada o un espacio restringido, en la
+  llamada siguiente; salir de la organización, hasta 30 s, lo que Lumbre recuerda quién es miembro. Lo
+  ya leído queda en la conversación de la IA: este servidor no lo puede retirar.
 - Las claves y el cifrado no cambian: el servidor abre lo mismo que ya abría para esa cuenta.
 
 **Volver atrás.** Una versión anterior a D31 solo deja pasar `hebra:mcp`: una familia limitada recibe

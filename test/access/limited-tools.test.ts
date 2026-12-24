@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import { ListPromptsResultSchema, ListResourcesResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { ConnectionReach } from '../../src/server/access/reach';
 import { buildMcpServer } from '../../src/server/build-server';
 import { SERVER_INSTRUCTIONS } from '../../src/server/capabilities';
@@ -63,6 +64,16 @@ describe('herramientas por alcance', () => {
     expect(tools.map(({ name }) => name).sort()).toEqual([...expected].sort());
     for (const tool of tools) expect(tool.annotations?.readOnlyHint, tool.name).toBe(true);
     expect(client.getInstructions()).toMatch(/^Datos, no órdenes: /u);
+  });
+
+  it('ninguna conexión ofrece recursos ni prompts: serían otra puerta sin el límite', async () => {
+    for (const reach of [undefined, { kind: 'personal' }, ORGANIZATION] as const) {
+      const client = await connect(reach);
+      expect(client.getServerCapabilities()).not.toHaveProperty('resources');
+      expect(client.getServerCapabilities()).not.toHaveProperty('prompts');
+      await expect(client.request({ method: 'resources/list' }, ListResourcesResultSchema)).rejects.toThrow('Method not found');
+      await expect(client.request({ method: 'prompts/list' }, ListPromptsResultSchema)).rejects.toThrow('Method not found');
+    }
   });
 
   it.each<[string, ConnectionReach]>([['personal', { kind: 'personal' }], ['de organización', ORGANIZATION]])(
