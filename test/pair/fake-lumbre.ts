@@ -73,7 +73,7 @@ export class FakeLumbre {
   readonly deviceLinks = new MemoryDeviceLinkRelay({ apiOrigin: LUMBRE });
   readonly relay = new InMemoryLibraryRelay();
   readonly sharedRelay = new MultiVaultLibraryRelay('unused-control-grant');
-  relayFor(vault: string) { return this.vaultOwners.has(vault) ? this.relay : this.sharedRelay.vault(vault); }
+  relayFor(vault: string) { return this.ownRelays.get(vault) ?? this.sharedRelay.vault(vault); }
   /** Cuenta con la que «David» aprueba en la página de Lumbre. */
   approvingUser = 'david';
   readonly exchanges: ExchangeSeen[] = [];
@@ -87,6 +87,7 @@ export class FakeLumbre {
   private readonly codes = new Map<string, PendingCode>();
   private readonly tokens = new Map<string, TokenEntry>();
   private readonly vaultOwners = new Map<string, string>();
+  private readonly ownRelays = new Map<string, InMemoryLibraryRelay>();
   private credentialCount = 0;
   readonly agentKeys = new Map<string, { deviceId: string; publicKey: unknown; keyId: string; accountId: string }>();
   readonly agentSpaces = new Map<string, AgentSpaceAccess[]>();
@@ -152,9 +153,14 @@ export class FakeLumbre {
     return globalThis.fetch(local, init);
   };
 
-  /** Una bóveda de biblioteca de `userId`, anterior a cualquier solicitud. */
-  addLibraryVault(userId: string, syncVaultId: string): void {
+  /**
+   * Una bóveda de biblioteca de `userId`, anterior a cualquier solicitud. Con varias personas, cada
+   * una lleva su `relay`: `InMemoryLibraryRelay` no distingue bóvedas, y dos bibliotecas sobre el
+   * mismo se rechazan según cuál sincronice primero.
+   */
+  addLibraryVault(userId: string, syncVaultId: string, relay = this.relay): void {
     this.vaultOwners.set(syncVaultId, userId);
+    this.ownRelays.set(syncVaultId, relay);
     this.deviceLinks.addVault({ userId, syncVaultId, createdAt: Date.now() - 3_600_000 });
   }
 

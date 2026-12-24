@@ -32,7 +32,9 @@ import { startJd, type JdHarness } from '../fixtures/jd-library';
 import { writePrivacyConfigFile } from '../fixtures/test-context';
 import { BAIT_TAG } from '../fixtures/test-library';
 import { FakeLumbre, LUMBRE } from '../pair/fake-lumbre';
+
 import { sealAgentSpaceGrant } from '../../vendor/hebra/src/lib/spaces/agent-space-grant';
+import { InMemoryLibraryRelay } from '../../vendor/hebra/src/lib/library/testing/in-memory-relay';
 import { validatePublicJwk } from '../../vendor/hebra/src/lib/spaces/account-key';
 import { deriveRecordKey, encodeRecordEnvelope } from '../../vendor/hebra/src/lib/library/envelope';
 
@@ -137,7 +139,7 @@ beforeEach(async () => {
       syncVaultId: hash(`vault-${who}`).slice(0, 32), opaqueDeviceId: hash(`device-${who}`).slice(0, 32),
       expiresAt: new Date(Date.now() + 86400_000).toISOString()
     };
-    relay.addLibraryVault(who, grant.syncVaultId);
+    relay.addLibraryVault(who, grant.syncVaultId, new InMemoryLibraryRelay());
     records[who] = await registry.commitAccount({ sub: who, grant });
     const dataDir = accountDataDir(root, records[who]);
     await mkdir(dataDir, { recursive: true });
@@ -505,7 +507,10 @@ describe('acceptance multiusuario por HTTP, con bibliotecas reales y relé sint�
     // adjuntos no están en el relé falso), así que queda bloqueada; que una subida acabe y salga de
     // la lista lo prueban `test/accounts/pending-sweep.test.ts` y `test/spaces/pending-uploads`.
     expect(await handle.sweep!.runOnce()).toMatchObject({ kept: pending.entries.length, dropped: 0 });
-    expect(relay!.requested.some((url) => url.includes(records.david.binding.syncVaultId) && url.endsWith('/records'))).toBe(true);
+    // Las dos llegan a subir, sea cual sea el orden de la lista: ninguna pisa a la otra.
+    for (const who of ['david', 'mikel'] as const) {
+      expect(relay!.requested.some((url) => url.includes(records[who].binding.syncVaultId) && url.endsWith('/records')), who).toBe(true);
+    }
     expect(existsSync(join(accountDataDir(root, records.david), 'writer.lock'))).toBe(false);
     expect(JSON.parse(await readFile(file, 'utf8')).entries).toEqual(
       expect.arrayContaining([{ account: records.david.id, generation: 1, space: null, blocked: true }]));
