@@ -130,6 +130,25 @@ describe('pedir una credencial de notas', () => {
     expect(await read(personal.accessToken, publicNote2Id)).toContain('Texto normal');
   });
 
+  it('hace una sola llamada por petición; la conexión de origen, las que quiera', async () => {
+    const send = async (token: string, calls: number) => {
+      const messages = Array.from({ length: calls }, (_, id) => ({ jsonrpc: '2.0', id, method: 'tools/call',
+        params: { name: 'hebra_read_note', arguments: { id: context.library.linkingNoteId } } }));
+      const response = await fetch(`${app.origin}/mcp`, { method: 'POST', body: JSON.stringify(messages), headers: {
+        authorization: `Bearer ${token}`, 'content-type': 'application/json', accept: 'application/json, text/event-stream' } });
+      return { status: response.status, text: await response.text() };
+    };
+    const token = await derive();
+    const refused = await send(token, 2);
+    expect(refused.status).toBe(400);
+    expect(JSON.parse(refused.text)).toMatchObject({ error: { code: -32600, message: expect.stringContaining('una sola llamada') } });
+    for (const [who, calls] of [[token, 1], [personal.accessToken, 2]] as const) {
+      const accepted = await send(who, calls);
+      expect(accepted.status).toBe(200);
+      expect(accepted.text.split('desde la raíz').length - 1).toBe(calls);
+    }
+  });
+
   it('no sale de otra credencial de notas, de una conexión entera, de un refresh ni de otro cliente', async () => {
     const derived = await derive();
     for (const token of [derived, full.accessToken, personal.refreshToken, 'inventado']) {

@@ -239,11 +239,19 @@ function historyUnavailable(tool: string, sourceReason: LocalSourceReason): Tool
   return new ToolError('history_unavailable', { sourceReason });
 }
 
+/** Con una credencial de notas (D32), que la versión es de esa nota, antes de leerla: leer una ajena
+ *  tardaría según lo que ocupa. */
+async function requireVersionOfNote(ctx: ToolContext, input: { id: string; versionId: number }): Promise<void> {
+  const { items } = await ctx.port.noteVersionsList(input.id);
+  if (!items.some((version) => version.id === input.versionId)) throw new ToolError('not_found');
+}
+
 async function readLocalVersion(
   ctx: ToolContext,
   input: { id: string; versionId: number }
 ): Promise<ReadVersionOutput> {
   await requireLoadedVisibleNote(ctx, input.id);
+  if (ctx.privacyConfig.onlyNoteIds) await requireVersionOfNote(ctx, input);
   const version = await ctx.port.noteVersionRead(input.versionId);
   if (!version || version.noteId !== input.id || versionIsHidden(ctx.privacy, version)) {
     throw new ToolError('not_found');

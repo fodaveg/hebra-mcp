@@ -1788,7 +1788,7 @@ El dispositivo acumula tres secretos:
   - **Con algo privado configurado**, `hebra_search` usa la búsqueda segura (M6), cuya rama de
     subcadenas aplica estos filtros igual: `titleOnly` en sus consultas, y `linksTo` y las claves de
     `props` como condiciones de su SQL, con las reglas de `searchKeyed` del motor
-    (`src/store/search-pages.ts`), que no las expone sueltas. Un par de clave y valor o un título
+    (`src/store/search-safe.ts`), que no las expone sueltas. Un par de clave y valor o un título
     repetidos se pasan una vez. Sin ninguno de estos parámetros, la búsqueda no cambia ni hace ninguna
     consulta de más.
   - **La raíz, en esa rama de subcadenas** (25 dic 2026; afecta a todas las conexiones con algo privado
@@ -1796,11 +1796,9 @@ El dispositivo acumula tres secretos:
     papelera cuenta como de la raíz, igual que en el motor y al listar. Antes solo contaba si la carpeta
     ya se había borrado del todo, y `hebra_search` con `folder: "/"` la encontraba por palabra y no por
     un trozo de palabra. No enseña nada que no se viera: la visibilidad se decide aparte.
-  - **Entre unas notas concretas** (`onlyIds`, §12.12), la rama de texto también es SQL propio
-    (`exactPageAmong`), porque la búsqueda del motor no admite esa lista. **Deuda**: cuando
-    `searchKeyed` de Hebra admita `onlyIds`, se borra `exactPageAmong` con lo que solo usa ella
-    (`matchingRows`, `filteredRows`) y se llama al motor. `test/store/only-ids.node.test.ts` compara
-    las dos y se queda.
+  - **Con una credencial de notas** (§12.12) no se usa ninguna de las dos búsquedas: busca el motor en un
+    almacén en memoria que solo tiene esas notas (`src/store/note-search-index.ts`). Ahí los pares de
+    `props` con valor sí le llegan, porque no hay valores de nadie más.
   - **Los pares de `props` con valor no llegan nunca al motor** (3.ª revisión de D23, 5 nov 2026), con
     algo privado o sin nada privado. Con uno, el motor lee todos los valores no ASCII de esa clave en
     toda la biblioteca, también los de notas ocultas, y mete como parámetro SQL los que pliegan igual:
@@ -3430,25 +3428,39 @@ condiciones de los espacios y los privados siguen valiendo; nombrar una nota no 
 - `hebra_list_versions` y `hebra_read_version` no dicen quién editó: sin `editedBy` ni
   `namesResolved`, `purged` solo con `at`, y `authors: true` es `invalid_input`. Es lo mismo por lo que
   se rechaza `hebra_note_authors`.
-- No se piden páginas de toda la biblioteca para descartar lo de fuera, porque el tiempo diría cuántas
-  notas casan. `hebra_search`, `hebra_list_notes` y `hebra_links` pasan la lista al almacén (`onlyIds`)
-  y `hebra_grep` lee sus filas por id (`grepNotesFor`): solo salen de ahí las filas y los cuerpos de
-  esas notas, y sus etiquetas, propiedades y enlaces se miran nota a nota, sin recorrer los de las
-  demás. Los resultados, el orden y los cursores son los del motor (`test/store/only-ids.node.test.ts`,
-  que comprueba también los planes de SQLite). Lo que sí se recorre de fuera, abajo.
+- Salvo con los adjuntos (abajo), ninguna consulta depende de lo de fuera: el tiempo diría si
+  existe. Preguntar por una carpeta, una palabra, un título, una etiqueta, un enlace por id o una versión de fuera hace las
+  mismas consultas que preguntar por algo inventado. Listar, los enlaces, los títulos y `hebra_grep`
+  van desde la lista, por id; `hebra_grep` lee esas notas sin el prefiltro de trozos, que es de toda la
+  biblioteca. `folder` se resuelve solo entre las carpetas de esas notas y las que las contienen: una
+  subcarpeta sin ninguna de ellas no existe. Lo comprueba `test/store/only-ids.node.test.ts`, con las
+  consultas y sus planes, y que los resultados, el orden y los cursores son los del motor.
+- `hebra_search` busca en un almacén de Hebra en memoria con las notas de la credencial y nada más
+  (`src/store/note-search-index.ts`): mismo tokenizador y mismas reglas, porque es el mismo motor. Las
+  privadas y las bloqueadas no entran, así que una bloqueada de la lista se lista pero no sale al
+  buscar, tampoco por su título.
+  - Se crea con la primera búsqueda y en cada una se pone al día con las notas que hayan cambiado. Se
+    cierra a los 60 s de la última, o antes con el almacén: tras retirarse o caducar la credencial, su
+    texto no pasa de ahí en memoria. No se escribe en disco.
+  - Hasta 3 MiB de texto entre todas las notas; con más, `invalid_input` con `field: "noteIds"` y el
+    límite, y queda leerlas o usar `hebra_grep`. Cada biblioteca guarda hasta 32 MiB de índices entre
+    búsquedas; por encima cierra el que hace más que no se usa.
+- Una petición a `/mcp` lleva como mucho una llamada a una herramienta; con más, 400 y `-32600` sin
+  ejecutar ninguna. En un lote, las diferencias de tiempo se suman. Las demás conexiones siguen con los
+  lotes de siempre.
 
 **Qué se puede deducir de lo de fuera, y se acepta.**
 
 - `versionId` es una secuencia de toda la biblioteca (límite C10, §5): entre dos versiones de una nota
   de la lista se ve que hubo actividad en otras, no cuáles ni qué. En un espacio es el `rev` del relé,
   con el mismo límite.
-- El índice de texto es uno: buscar recorre en él las apariciones de la palabra en toda la biblioteca.
-  Queda una diferencia de tiempo que crece con ellas, ya sin páginas ni cuerpos: con 3 000 notas,
-  2,0 ms si la palabra está en 1 500 de fuera y 1,7 ms si no está en ninguna (eran 2,4 s y 1,2 ms).
-  `hebra_grep` usa el mismo índice.
-- Los títulos iguales: `linksTo`, `hebra_read_note` por título y los enlaces por título de `hebra_links`
-  buscan ese título entero en toda la biblioteca y descartan las notas de fuera. No sale ninguna, pero
-  se lee la fila de cada homónima.
+- El tamaño de la biblioteca: cada llamada lee todas sus carpetas para saber cuáles son privadas. Una
+  búsqueda tarda 2,6 ms con 3 000 notas y 3,8 ms con 10 000, se pregunte lo que se pregunte.
+- Si existe algo de fuera ya no se distingue por el tiempo. Medido por HTTP (25 dic 2026) con 3 000 y
+  10 000 notas y la mitad casando, preguntando por una carpeta, una palabra, un trozo o un título de
+  fuera y por otro inventado: se acierta entre el 46 y el 53 % por petición, lo mismo que al azar, y
+  entre el 47 y el 58 % con la media de diez. Con la conexión entera, donde sí se ven, entre el 82 y el
+  100 % por petición.
 - Los bytes compartidos: de cada adjunto de la nota se miran las notas y los ficheros que tienen esos
   mismos bytes, porque si alguno es privado no se lee. Hay que mirar los de fuera para saberlo, y la
   credencial no puede enlazar bytes que no estén ya en sus notas.

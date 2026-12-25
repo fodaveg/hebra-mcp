@@ -19,7 +19,7 @@ const AMBIGUOUS_CANDIDATES_MAX = 50;
  *  título (`notesByExactTitle`) y se filtra después: con el prefijo del motor (cortado a 50)
  *  una visible podía quedar detrás de 50 ocultas y dar un `not_found` falso. */
 export async function resolveIdByTitle(ctx: ToolContext, title: string): Promise<string> {
-  const { items } = await ctx.port.notesByExactTitle(title);
+  const { items } = await ctx.port.notesByExactTitle(title, ctx.privacyConfig.onlyNoteIds);
   // Todas las homónimas, visibles u ocultas, antes de juzgarlas (A4.0: con `privacyLoad:
   // 'lazy'` el filtro no las trae cargadas; con `'all'` no lee nada).
   await ctx.privacy.ensure(items.map((item) => item.id));

@@ -1016,8 +1016,8 @@ function stablePort(current: () => NodeLibraryPort): InstancePort {
     ): Promise<SearchPage> => current().search(q, cursor, limit, filters, scope, options),
     notesByTitlePrefix: (prefix: string, limit?: number): Promise<TitleCandidates> =>
       current().notesByTitlePrefix(prefix, limit),
-    notesByExactTitle: (title: string): Promise<TitleCandidates> =>
-      current().notesByExactTitle(title),
+    notesByExactTitle: (title: string, onlyIds?: readonly string[]): Promise<TitleCandidates> =>
+      current().notesByExactTitle(title, onlyIds),
     propCounts: (request) => current().propCounts(request),
     propsMatches: (request) => current().propsMatches(request),
     visitPropValues: (key, scope, visit) => current().visitPropValues(key, scope, visit),
@@ -1025,7 +1025,7 @@ function stablePort(current: () => NodeLibraryPort): InstancePort {
     visibleFolderCounts: (scope) => current().visibleFolderCounts(scope),
     titlesInFolder: (folderId) => current().titlesInFolder(folderId),
     propValuesOfNotes: (notes, keys, maxChars) => current().propValuesOfNotes(notes, keys, maxChars),
-    notesByFoldedTitle: (title) => current().notesByFoldedTitle(title),
+    notesByFoldedTitle: (title, onlyIds) => current().notesByFoldedTitle(title, onlyIds),
     linkSources: (noteIds, onlyIds) => current().linkSources(noteIds, onlyIds),
     notesVisibilityIndex: (): Promise<NoteVisibilityEntry[]> => current().notesVisibilityIndex(),
     notesVisibilityIndexFor: (ids: readonly string[]): Promise<NoteVisibilityEntry[]> =>

@@ -363,7 +363,9 @@ export async function runGrep(
       return out;
     }
   };
-  const queue = new PendingNotes(ctx, rows, trigramMatch(pattern.required, input.caseSensitive === true), (row) => {
+  // El prefiltro es de toda la biblioteca: con la lista se leen sus notas, que son pocas.
+  const match = onlyNoteIds === undefined ? trigramMatch(pattern.required, input.caseSensitive === true) : null;
+  const queue = new PendingNotes(ctx, rows, match, (row) => {
     const meta = ctx.privacy.visibleMeta(row.id);
     if (!meta) return false;
     if (inFolder && !inFolder(meta.folderId)) return false;

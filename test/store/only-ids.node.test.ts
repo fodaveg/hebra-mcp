@@ -1,18 +1,22 @@
 /**
- * Listar, buscar y pedir retroenlaces de unas notas concretas (`onlyIds`, la credencial de notas de
- * SPEC.md §12.12). El motor no admite la lista en `notesPage` ni en `search`: aquí se compara con lo
- * que él da sobre toda la biblioteca quedándose con esas notas, y se cuenta que con ella no se le
- * piden páginas de lo de fuera, porque lo que tardase contaría cuántas notas de fuera casan.
+ * Listar, buscar y pedir retroenlaces de unas notas concretas (la credencial de notas de SPEC.md
+ * §12.12). Se compara con lo que da el motor sobre toda la biblioteca quedándose con esas notas, y se
+ * comprueba que lo de fuera no cambia ni las consultas ni sus planes, porque lo que tardasen lo contaría.
+ * El índice donde busca, en `note-search-index.node.test.ts`.
  */
-import type { DatabaseSync } from 'node:sqlite';
+import { StatementSync, type DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { NotesPage, NotesScope, SearchFilters, SearchPage, SqliteLibraryEngine } from '../../src/hebra';
 import { resolveToolContext } from '../../src/server/context';
 import { runGrep } from '../../src/server/tools/grep';
 import { runLinks } from '../../src/server/tools/links';
 import { runListNotes } from '../../src/server/tools/list-notes';
+import { runReadNote } from '../../src/server/tools/read-note';
 import { runSearch } from '../../src/server/tools/search';
+import { runReadVersion } from '../../src/server/tools/versions';
 import { auditHarness, createNote, lockedBody, saveBody } from '../privacy/audit-harness';
+
+const MISSING = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 
 const COLUMNS_BY_NOTE: Record<number, string> = {
   0: 'favorite = 1',
@@ -50,7 +54,7 @@ async function library() {
     // Una nota viva en una carpeta de la papelera cuenta como de la raíz.
     db.prepare('UPDATE folders SET trashed_at = 1 WHERE id = ?').run(trashed.id);
     // Uno de cada tres fuera: ni toda la pareja ni siempre la misma mitad.
-    return { target: target.id, proyectos: folders.proyectos, own: [target.id, ...pairs.filter((_, index) => index % 3 !== 1)] };
+    return { target: target.id, proyectos: folders.proyectos, locked: pairs.slice(-2), own: [target.id, ...pairs.filter((_, index) => index % 3 !== 1)] };
   }, { privateFolders: [], privateTags: [] });
 }
 
@@ -82,7 +86,10 @@ async function walk<Page extends NotesPage | SearchPage>(
 
 const ownOf = <Item extends { id: string }>(items: readonly Item[]) => items.filter(({ id }) => h.extra.own.includes(id));
 
-describe('con `onlyIds` sale lo mismo que da el motor, solo de esas notas', () => {
+/** Lo que se pide al buscar entre las de la lista: las bloqueadas no entran. */
+const among = () => ({ list: h.extra.own, ids: h.extra.own.filter((id) => !h.extra.locked.includes(id)) });
+
+describe('con la lista sale lo mismo que da el motor, solo de esas notas', () => {
   const scopes: Array<[string, () => NotesScope]> = [
     ['todas', () => ({ kind: 'all' })],
     ['una carpeta', () => ({ kind: 'folder', folderId: h.extra.proyectos })],
@@ -126,10 +133,11 @@ describe('con `onlyIds` sale lo mismo que da el motor, solo de esas notas', () =
   it.each(filters)('buscar: %s', async (_name, used) => {
     for (const query of queries) {
       for (const scope of [null, { kind: 'folder', folderId: h.extra.proyectos }, { kind: 'folder', folderId: 'root' }] as const) {
-        const expected = ownOf((await h.port.search(query, null, 200, used, scope)).items);
+        const expected = ownOf((await h.port.search(query, null, 200, used, scope, { embedded: true })).items)
+          .filter(({ id }) => !h.extra.locked.includes(id));
         for (const limit of [1, 200]) {
           const found = await walk(limit, (cursor) =>
-            h.port.search(query, cursor, limit, used, scope, { embedded: true, onlyIds: h.extra.own }));
+            h.port.search(query, cursor, limit, used, scope, { embedded: true, among: among() }));
           expect(found, `${JSON.stringify(query)} ${scope?.folderId} ${limit}`).toEqual(expected);
         }
       }
@@ -224,14 +232,90 @@ describe('lo que hay fuera no añade trabajo', () => {
     expect(await callsWith(40)).toEqual(calls);
   });
 
-  /** Los pasos de los planes de SQLite de todo lo que `run` consulta. */
-  async function plansOf(db: DatabaseSync, run: () => Promise<unknown>): Promise<string[]> {
+  /** Una nota propia en una carpeta y otra ajena que lo tiene todo distinto, y dos con enlaces. */
+  async function strangersLibrary() {
+    return auditHarness(async (writer, fixture) => {
+      const mine = await writer.folderCreate(null, 'Mía');
+      const theirs = await writer.folderCreate(null, 'Ajena');
+      await writer.folderCreate(mine.id, 'Vacía');
+      const own = await createNote(writer, mine.id, '# Propia\nzafiro\n');
+      const stranger = await createNote(writer, theirs.id, '---\nveta: gris\n---\n# Extraña\npalabra rubicunda #basalto\n');
+      const linking = await createNote(writer, mine.id, `# Enlaza fuera\n[[Extraña]] [[id:${stranger.id}]]\n`);
+      const dangling = await createNote(writer, mine.id,
+        `# Enlaza nada\n[[Ninguna]] [[id:${MISSING}]]\n`);
+      return { own: own.id, stranger: stranger.id, linking: linking.id, dangling: dangling.id,
+        foreignVersion: fixture.versionedNoteVersionId };
+    });
+  }
+
+  type Ctx = Awaited<ReturnType<typeof resolveToolContext>>;
+  type Strangers = Awaited<ReturnType<typeof strangersLibrary>>['extra'];
+  /** Una pregunta que casa con algo de fuera y la misma sobre algo que no existe. */
+  const PROBES: Array<[string, (ctx: Ctx, extra: Strangers, outside: boolean) => Promise<unknown>]> = [
+    ['carpeta al buscar', (ctx, _, outside) => runSearch(ctx, { query: 'zafiro', folder: outside ? 'Ajena' : 'Ninguna' })],
+    ['carpeta al listar', (ctx, _, outside) => runListNotes(ctx, { folder: outside ? 'Ajena' : 'Ninguna', subfolders: true })],
+    ['subcarpeta propia sin notas', (ctx, _, outside) => runListNotes(ctx, { folder: outside ? 'Mía/Vacía' : 'Mía/Otra' })],
+    ['carpeta en grep', (ctx, _, outside) => runGrep(ctx, { pattern: 'zafiro', folder: outside ? 'Ajena' : 'Ninguna' })],
+    ['palabra', (ctx, _, outside) => runSearch(ctx, { query: outside ? 'rubicunda' : 'inexistente' })],
+    ['trozo de palabra', (ctx, _, outside) => runSearch(ctx, { query: outside ? 'ubicun' : 'existen' })],
+    ['palabra en grep', (ctx, _, outside) => runGrep(ctx, { pattern: outside ? 'rubicunda' : 'inexistente' })],
+    ['etiqueta al buscar', (ctx, _, outside) => runSearch(ctx, { query: 'zafiro', tag: outside ? 'basalto' : 'ninguna' })],
+    ['etiqueta al listar', (ctx, _, outside) => runListNotes(ctx, { tag: outside ? 'basalto' : 'ninguna' })],
+    ['propiedad', (ctx, _, outside) =>
+      runSearch(ctx, { query: '', props: [{ key: outside ? 'veta' : 'nada', value: outside ? 'gris' : 'nada' }] })],
+    ['id', (ctx, extra, outside) =>
+      runReadNote(ctx, { id: outside ? extra.stranger : MISSING }).catch((error: { code: string }) => error.code)],
+    ['título', (ctx, _, outside) =>
+      runReadNote(ctx, { title: outside ? 'Extraña' : 'Ninguna' }).catch((error: { code: string }) => error.code)],
+    ['título enlazado', (ctx, _, outside) => runSearch(ctx, { query: '', linksTo: [outside ? 'Extraña' : 'Ninguna'] })],
+    ['enlaces de una nota propia', async (ctx, extra, outside) =>
+      (await runLinks(ctx, { id: outside ? extra.linking : extra.dangling })).outgoing.map((link) => Object.keys(link))],
+    ['versión', (ctx, extra, outside) =>
+      runReadVersion(ctx, { id: extra.own, versionId: outside ? extra.foreignVersion : 987_654 })
+        .catch((error: { code: string }) => error.code)]
+  ];
+
+  it.each(PROBES)('lo de fuera se pregunta igual que lo que no existe: %s', async (_name, ask) => {
+    const strangers = await strangersLibrary();
+    const executed: Array<[sql: string, rows: number]> = [];
+    const spies = (['all', 'get', 'run', 'iterate'] as const).map((method) => {
+      const original = StatementSync.prototype[method] as (...args: unknown[]) => unknown;
+      return vi.spyOn(StatementSync.prototype, method).mockImplementation(function (this: StatementSync, ...args: unknown[]) {
+        const found = original.apply(this, args);
+        // También las filas: la misma consulta tarda más si encuentra algo.
+        executed.push([this.sourceSQL, Array.isArray(found) ? found.length : Number(found !== undefined)]);
+        return found;
+      } as never);
+    });
+    try {
+      const { own, linking, dangling } = strangers.extra;
+      const asked = async (outside: boolean) => {
+        executed.length = 0;
+        const ctx = await resolveToolContext({ ...strangers.serverContext,
+          privacyConfig: { privateFolders: [], privateTags: [], onlyNoteIds: [own, linking, dangling] } });
+        const answer = await ask(ctx, strangers.extra, outside);
+        return { answer, queries: [...executed] };
+      };
+      // La primera búsqueda construye el índice.
+      await asked(false);
+      const absent = await asked(false);
+      expect(absent.queries.length).toBeGreaterThan(0);
+      expect(await asked(true)).toEqual(absent);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+      await strangers.close();
+    }
+  });
+
+  /** Lo que `run` consulta y los pasos de sus planes de SQLite. */
+  async function queriesOf(db: DatabaseSync, run: () => Promise<unknown>): Promise<{ statements: string[]; plans: string[] }> {
     const prepare = vi.spyOn(db, 'prepare');
     await run();
     const statements = prepare.mock.calls.map(([sql]) => sql).filter((sql) => /^\s*SELECT/iu.test(sql));
     prepare.mockRestore();
-    return statements.flatMap((sql) =>
+    const plans = statements.flatMap((sql) =>
       db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map(({ detail }) => String(detail)));
+    return { statements, plans };
   }
 
   it('las etiquetas, las propiedades y los enlaces se miran por nota, no por etiqueta, clave ni destino', async () => {
@@ -240,21 +324,23 @@ describe('lo que hay fuera no añade trabajo', () => {
       const { target, own } = crowded.extra;
       const { db } = crowded.port as unknown as { db: DatabaseSync };
       const filters = { tag: 'joya', props: [{ key: 'piedra', value: null }, { key: 'piedra', value: 'azul' }], linksTo: ['Destino'] };
-      const plans = await plansOf(db, async () => {
+      const { statements, plans } = await queriesOf(db, async () => {
         for (const query of ['zafiro', 'afiro', '']) {
           expect((await runSearch(ctx, { query, ...filters })).results.map(({ id }) => id), query).toEqual([own]);
         }
         expect((await runListNotes(ctx, { tag: 'joya' })).notes.map(({ id }) => id)).toEqual([own]);
         expect((await runLinks(ctx, { id: target })).backlinks.map(({ id }) => id)).toEqual([own]);
+        expect((await runReadNote(ctx, { title: 'Propia' })).id).toBe(own);
         expect((await runGrep(ctx, { pattern: 'zafiro', tag: 'joya' })).matches.map(({ id }) => id)).toEqual([own]);
       });
-      expect(plans).toContainEqual(expect.stringContaining('(note_id=? AND tag=?)'));
-      expect(plans).toContainEqual(expect.stringContaining('(note_id=? AND key=?)'));
+      expect(plans).toContainEqual(expect.stringContaining('(tag=? AND note_id=?)'));
       expect(plans).toContainEqual(expect.stringContaining('(src_note_id=?)'));
       const wholeLibrary = /^SCAN (?:d|l|note_tags|note_props|links)\b|(?:note_tags|note_props|links)_by_\w+ (?!.*note_id=\?)/u;
       expect(plans.filter((detail) => wholeLibrary.test(detail))).toEqual([]);
       // Los destinos ya resueltos se leen por id: por título, cada enlace pasaría por sus homónimas.
-      expect(plans).not.toContainEqual(expect.stringMatching(/^SEARCH d USING INDEX notes_title_norm/u));
+      expect(plans).not.toContainEqual(expect.stringContaining('notes_title_norm'));
+      // Ni el índice de texto ni el de trozos, que son uno para toda la biblioteca.
+      expect(statements.filter((sql) => /notes_fts|notes_trigram/u.test(sql))).toEqual([]);
     } finally {
       await crowded.close();
     }

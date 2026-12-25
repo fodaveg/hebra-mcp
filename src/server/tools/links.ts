@@ -85,7 +85,7 @@ async function visibleTitleTarget(
   title: string,
   targetPath: string | null
 ): Promise<{ id: string; title: string } | undefined> {
-  const { items } = await ctx.port.notesByExactTitle(title);
+  const { items } = await ctx.port.notesByExactTitle(title, ctx.privacyConfig.onlyNoteIds);
   // Todas las homónimas, visibles u ocultas, antes de juzgarlas (`privacyLoad: 'lazy'`).
   await ctx.privacy.ensure(items.map((item) => item.id));
   let visible = items.filter((item) => ctx.privacy.visibleMeta(item.id) !== undefined);
@@ -138,10 +138,12 @@ export async function runLinks(
     const start = Math.min(position.o, refs.length);
     const page = slicePage(refs.slice(start), 'l1', { limit });
     // Las refs por título se resuelven solo entre las visibles (M1, abajo); las demás (por
-    // id), con el motor, todas en UN turno de la cola del almacén.
+    // id), con el motor, todas en UN turno de la cola del almacén. Con una credencial de notas
+    // (D32), solo las que alcanza: las demás salen sin resolver y sin consultarlas.
     const queries = page.items.map((ref) => parseLinkRef(ref));
-    const byEngine = page.items.filter((_ref, index) => queries[index]?.targetKind !== 'title');
-    const resolutions = await ctx.port.resolveLinks(byEngine);
+    const goesToEngine = (index: number): boolean =>
+      queries[index]?.targetKind !== 'title' && ctx.privacy.reaches(queries[index]?.target ?? '');
+    const resolutions = await ctx.port.resolveLinks(page.items.filter((_ref, index) => goesToEngine(index)));
     // Las notas que resuelve el motor en esta página, en UNA lectura, antes de juzgarlas.
     await ctx.privacy.ensure(
       resolutions.flatMap((resolution) => {
@@ -155,6 +157,10 @@ export async function runLinks(
       if (query?.targetKind === 'title') {
         const target = await visibleTitleTarget(ctx, query.target, query.targetPath);
         outgoing.push(target ? { ref, resolvedId: target.id, title: target.title } : { ref });
+        continue;
+      }
+      if (!goesToEngine(index)) {
+        outgoing.push({ ref });
         continue;
       }
       const resolution = resolutions[engineIndex++]!;

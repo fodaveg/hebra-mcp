@@ -140,7 +140,7 @@ async function hiddenContent(ctx: ToolContext, sha256s: readonly string[]): Prom
     FileFilter.build(ctx.port, ctx.privacy, ctx.privacyConfig)
   ]);
   // `privacyLoad: 'lazy'`: las vivas que enlazan estos bytes, antes de `isHiddenReference`.
-  await ctx.privacy.ensure(refs.flat().filter((ref) => !ref.noteTrashed).map((ref) => ref.noteId));
+  await ctx.privacy.ensureToJudge(refs.flat().filter((ref) => !ref.noteTrashed).map((ref) => ref.noteId));
   for (const [index, sha256] of sha256s.entries()) {
     if (refs[index]!.some((ref) => files.isHiddenReference(ref)) || files.hidesContent(sha256)) {
       hidden.add(sha256);

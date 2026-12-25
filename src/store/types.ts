@@ -88,12 +88,18 @@ export interface PortSearchOptions {
    */
   embedded?: boolean;
   /**
-   * Buscar solo entre estas notas (las de una credencial de notas, SPEC.md §12.12). De las demás no se
-   * lee la fila, el cuerpo, las etiquetas, las propiedades ni los enlaces. Sí se recorren sus
-   * apariciones en los índices de texto, que son uno para toda la biblioteca, y con `linksTo`, sus
-   * títulos: eso aún cuenta en lo que tarda. Con ella, `embedded` no vale.
+   * Buscar en un índice aparte que solo tiene las notas de una credencial (SPEC.md §12.12,
+   * `./note-search-index.ts`), sin tocar el de la biblioteca. Con ella, `embedded` no vale.
    */
-  onlyIds?: readonly string[];
+  among?: SearchableNotes;
+}
+
+/** Las notas de una credencial en las que se busca. */
+export interface SearchableNotes {
+  /** Todas las de la credencial: identifican su índice. */
+  list: readonly string[];
+  /** Las de `list` que entran en él: las que se ven y no están bloqueadas. */
+  ids: readonly string[];
 }
 
 /** Lo que pide la puerta final (`src/server/privacy-gate.ts`): el sello de esas notas y,
@@ -259,7 +265,7 @@ export interface HebraLibraryPort {
   noteCreate(folderId?: string | null): Promise<NoteRow>;
   noteRead(id: string): Promise<NoteRow | null>;
   noteSave(input: NoteSaveInput): Promise<NoteSaveResult>;
-  /** `onlyIds`: solo esas notas, sin leer las demás (como `PortSearchOptions.onlyIds`), en los
+  /** `onlyIds`: solo esas notas, sin leer las demás (las de una credencial de notas, SPEC.md §12.12), en los
    *  ámbitos `all`, `folder`, `tag` y `archive`. */
   notesPage(cursor: string | null, limit: number, scope?: NotesScope, onlyIds?: readonly string[]): Promise<NotesPage>;
   foldersList(): Promise<FoldersList>;
@@ -281,8 +287,8 @@ export interface HebraLibraryPort {
   ): Promise<SearchPage>;
   notesByTitlePrefix(prefix: string, limit?: number): Promise<TitleCandidates>;
   /** TODAS las notas vivas con ese título normalizado exacto, por id (sin el corte de 50
-   *  de `notesByTitlePrefix`). */
-  notesByExactTitle(title: string): Promise<TitleCandidates>;
+   *  de `notesByTitlePrefix`). `onlyIds`: solo las que están ahí, leídas por id. */
+  notesByExactTitle(title: string, onlyIds?: readonly string[]): Promise<TitleCandidates>;
   /** Una página de claves o valores con su recuento sobre las notas visibles y sin bloquear
    *  (`request.scope`), agrupada en SQLite (`hebra_list_properties`). */
   propCounts(request: PropCountsRequest): Promise<PropCountsPage>;
@@ -311,8 +317,9 @@ export interface HebraLibraryPort {
    *  notas visibles. */
   propValuesOfNotes(notes: readonly NoteValuesRequest[], keys: readonly string[], maxChars: number): Promise<NotePropValues>;
   /** Ids de las notas vivas con ese título entero, sin mayúsculas ni acentos, como los destinos
-   *  de `SearchFilters.linksTo`. Sin filtro de privados: lo aplica quien llama. */
-  notesByFoldedTitle(title: string): Promise<string[]>;
+   *  de `SearchFilters.linksTo`. Sin filtro de privados: lo aplica quien llama. `onlyIds`:
+   *  solo las que están ahí, leídas por id. */
+  notesByFoldedTitle(title: string, onlyIds?: readonly string[]): Promise<string[]>;
   /** Las notas que enlazan a alguna de esas, con la regla de `backlinks`, en una consulta. Sin
    *  filtro de privados: lo aplica quien llama. `onlyIds`: solo las que están ahí, sin leer los
    *  enlaces de las demás. */

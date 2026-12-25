@@ -35,7 +35,7 @@ export interface SearchExtra {
 
 /** Las notas que enlazan a algún destino VISIBLE de `title`, o `null` si no tiene ninguno. */
 async function sourcesOfTitle(ctx: ToolContext, title: string): Promise<Set<string> | null> {
-  const candidates = await ctx.port.notesByFoldedTitle(title);
+  const candidates = await ctx.port.notesByFoldedTitle(title, ctx.privacyConfig.onlyNoteIds);
   // `privacyLoad: 'lazy'` (A4): las homónimas, antes de juzgarlas.
   await ctx.privacy.ensure(candidates);
   const targets = candidates.filter((id) => ctx.privacy.visibleMeta(id) !== undefined);

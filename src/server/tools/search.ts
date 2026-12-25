@@ -34,7 +34,8 @@
  * `ctx.privacy.ensure` antes de juzgarla (también las que se piden de más para llenar la
  * página o mirar por delante), y los destinos de `linksTo`, en `./search-filters.ts`.
  */
-import { canonicalTag, encodeCursor, type NotesScope } from '../../hebra';
+import { canonicalTag, encodeCursor, type NotesScope, type SearchPage } from '../../hebra';
+import { tooLarge } from '../errors';
 import { usageOf, type ToolContext } from '../context';
 import {
   LIMITS,
@@ -46,7 +47,9 @@ import {
   wrapCursor
 } from '../pagination';
 import { hasPrivates } from '../../privacy/config';
+import { NOTE_INDEX_MAX_TEXT_BYTES, NotesTextTooLargeError } from '../../store/note-search-index';
 import { headingOfSnippet } from '../../store/sections';
+import type { SearchableNotes } from '../../store/types';
 import { LOCKED_BODY_PREFIX } from '../../store/writes';
 import type { SEARCH_FIELDS } from '../schemas';
 import { resolveSearchExtra, type SearchExtraInput } from './search-filters';
@@ -75,6 +78,30 @@ interface SearchInputBase {
   props?: SearchExtraInput['props'];
   linksTo?: SearchExtraInput['linksTo'];
   titleOnly?: SearchExtraInput['titleOnly'];
+}
+
+/** Con una credencial de notas (D32), dónde se busca: en las suyas que se ven y no están bloqueadas. */
+function searchableNotes(ctx: ToolContext): SearchableNotes | undefined {
+  const list = ctx.privacyConfig.onlyNoteIds;
+  return list && {
+    list,
+    ids: list.filter((id) => ctx.privacy.visibleMeta(id) !== undefined && !ctx.privacy.isLockedNote(id))
+  };
+}
+
+/** `port.search`, con el error de la herramienta si las notas de la credencial no caben en su índice. */
+async function searchStore(
+  ctx: ToolContext,
+  ...request: Parameters<ToolContext['port']['search']>
+): Promise<SearchPage> {
+  try {
+    return await ctx.port.search(...request);
+  } catch (error) {
+    if (error instanceof NotesTextTooLargeError) {
+      throw tooLarge('noteIds', NOTE_INDEX_MAX_TEXT_BYTES, error.bytes, 'bytes');
+    }
+    throw error;
+  }
 }
 
 /** Sin `fields`, la salida completa; con `fields`, cada elemento solo lleva `id` y esos campos. */
@@ -127,14 +154,15 @@ export async function runSearch(
   // puerta compara con la de ahora (`samePrivacyConfig`), así que un cambio a «con
   // privados» a mitad repite la llamada, que ya busca sin ellos.
   const embedded = !hasPrivates(ctx.privacyConfig) && !ctx.privacy.unresolved;
+  const among = searchableNotes(ctx);
   const page = await fillPage({
     limit,
     startCursor,
     fetch: async (cursor, want) => {
-      const stored = await ctx.port.search(input.query, cursor, storePageSize(want), {
+      const stored = await searchStore(ctx, input.query, cursor, storePageSize(want), {
         ...(tagFilter ? { tags: [tagFilter] } : {}),
         ...extra.filters
-      }, scope, { embedded, onlyIds: ctx.privacyConfig.onlyNoteIds });
+      }, scope, { embedded, among });
       // `privacyLoad: 'lazy'` (A4): las notas de ESTA página del motor, antes de que `accept`
       // las juzgue; si la página se queda corta, la siguiente pasa también por aquí.
       await ctx.privacy.ensure(stored.items.map((hit) => hit.id));

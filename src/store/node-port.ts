@@ -59,6 +59,7 @@ import { existsSync } from 'node:fs';
 import { applyConnectionMemoryPragmas, LIBRARY_CACHE_SIZE_KIB, openNodeSqliteConn, type NodeSqliteMode } from './sqlite-conn-node';
 import {
   readFoldedTitleTargets,
+  readFoldedTitleTargetsAmong,
   readLinkSources,
   readLinkSourcesAmong,
   readPropCounts,
@@ -80,6 +81,7 @@ import {
   type FolderNoteTitle,
   type VisibleNotesScope
 } from './visible-sql';
+import { NoteSearchIndexes } from './note-search-index';
 import { notesPageAmong } from './notes-among';
 import { hasValuedProps, safeTextSearch, searchCheckingValues } from './search-safe';
 import { FsBlobStore } from './blob-store-fs';
@@ -347,6 +349,8 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
   /** Recorridos de varios turnos en curso (`walking`), y quien espera a que acaben. */
   private walks = 0;
   private readonly walksDone: Array<() => void> = [];
+  /** Donde buscan las credenciales de notas (`PortSearchOptions.among`). */
+  private readonly noteIndexes = new NoteSearchIndexes((operation) => this.readOpen(() => operation(this.db)));
 
   constructor(
     private readonly engine: SqliteLibraryEngine,
@@ -481,7 +485,8 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
   }
 
   /** Con `options.embedded`, la búsqueda entera del motor (también por ficheros
-   *  incrustados); si no, la de solo título y cuerpo (`./search-safe.ts`, M6). Quien llama
+   *  incrustados); con `options.among`, en el índice aparte de esas notas
+   *  (`./note-search-index.ts`); si no, la de solo título y cuerpo (`./search-safe.ts`, M6). Quien llama
    *  decide con la configuración de privados de la llamada (`hasPrivates`). */
   async search(
     q: string,
@@ -491,16 +496,19 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
     scope?: NotesScope | null,
     options?: PortSearchOptions
   ): Promise<SearchPage> {
+    const among = options?.among;
+    if (among) {
+      const request = { query: q, cursor, limit, filters: filters ?? null, scope: scope ?? null };
+      return cleanSearchPage(await this.walking(() => this.noteIndexes.search(among, request)));
+    }
     const alive = (): void => {
       // Un `close()` forzado mientras se cedía el hilo: error con código, no una consulta sobre una conexión cerrada.
       if (this.closed) throw busyOtherInstance();
     };
-    const onlyIds = options?.onlyIds;
-    const source = { engine: this.engine, db: this.db, conn: this.conn, writable: this.writable, alive };
     const page = async (from: string | null, size: number | undefined, used: SearchFilters | null): Promise<SearchPage> => cleanSearchPage(
-      options?.embedded === true && onlyIds === undefined
+      options?.embedded === true
         ? this.engine.search(q, from, size, used, scope ?? null)
-        : await safeTextSearch(source, { query: q, cursor: from, limit: size, filters: used, scope: scope ?? null, onlyIds })
+        : await safeTextSearch(this.engine, this.db, q, from, size, used, scope ?? null, this.conn, this.writable, alive)
     );
     if (filters && hasValuedProps(filters)) {
       return this.walking(() => searchCheckingValues({
@@ -509,15 +517,19 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
         limit,
         filters,
         page: (from, used) => page(from, 200, used),
-        turn: (operation) => this.read(() => {
-          // Con un `close()` forzado a mitad, un error con código, no una consulta sobre una
-          // conexión cerrada. `closeWhenIdle` espera a que termine: ahí no pasa.
-          if (this.closed) throw busyOtherInstance();
-          return operation();
-        })
+        turn: (operation) => this.readOpen(operation)
       }));
     }
     return this.read(() => page(cursor, limit, filters ?? null));
+  }
+
+  /** Un turno de un recorrido (`walking`): con un `close()` forzado a mitad, un error con código, no una
+   *  consulta sobre una conexión cerrada. `closeWhenIdle` espera a que termine: ahí no pasa. */
+  private readOpen<T>(operation: () => T): Promise<T> {
+    return this.read(() => {
+      if (this.closed) throw busyOtherInstance();
+      return operation();
+    });
   }
 
   /**
@@ -548,16 +560,20 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
    * misma carpeta efectiva que `notesByTitlePrefix`; el filtro de privados lo aplica
    * quien llama, sobre TODAS, antes de decidir nada.
    */
-  async notesByExactTitle(title: string): Promise<TitleCandidates> {
+  async notesByExactTitle(title: string, onlyIds?: readonly string[]): Promise<TitleCandidates> {
     const normalized = canonicalTitle(title);
+    // Con `onlyIds`, `+` deja sin usar el índice de títulos, que es de toda la biblioteca.
+    const titled = onlyIds === undefined
+      ? { where: 'n.title_norm = ?', bind: [normalized] }
+      : { where: '+n.title_norm = ? AND n.id IN (SELECT value FROM json_each(?))', bind: [normalized, JSON.stringify(onlyIds)] };
     return this.read(() => {
       const rows = this.prepared(
         `SELECT n.id AS id, n.title AS title,
                 CASE WHEN f.id IS NOT NULL AND f.deleted = 0 THEN n.folder_id ELSE 'root' END AS folder_id
          FROM notes n LEFT JOIN folders f ON f.id = n.folder_id
-         WHERE n.title_norm = ? AND n.deleted = 0 AND n.trashed_at IS NULL
+         WHERE ${titled.where} AND n.deleted = 0 AND n.trashed_at IS NULL
          ORDER BY n.id`
-      ).all(normalized) as Array<{ id: string; title: string | null; folder_id: string }>;
+      ).all(...titled.bind) as Array<{ id: string; title: string | null; folder_id: string }>;
       return {
         items: rows.map((row) => ({
           id: String(row.id),
@@ -606,8 +622,10 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
     return this.read(() => readPropValuesOfNotes(this.db, notes, keys, maxChars));
   }
 
-  async notesByFoldedTitle(title: string): Promise<string[]> {
-    return this.read(() => readFoldedTitleTargets(this.db, title).map((target) => target.id));
+  async notesByFoldedTitle(title: string, onlyIds?: readonly string[]): Promise<string[]> {
+    return this.read(() => (onlyIds === undefined
+      ? readFoldedTitleTargets(this.db, title)
+      : readFoldedTitleTargetsAmong(this.db, title, onlyIds)).map((target) => target.id));
   }
 
   async linkSources(noteIds: readonly string[], onlyIds?: readonly string[]): Promise<string[]> {
@@ -1278,6 +1296,7 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
    */
   close(): void {
     if (this.closed) return;
+    this.noteIndexes.close();
     this.statements.clear();
     this.operationStore = null;
     this.replacePlanStore = null;

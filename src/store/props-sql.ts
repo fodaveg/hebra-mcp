@@ -290,6 +290,25 @@ export function readFoldedTitleTargets(db: DatabaseSync, title: string): FoldedT
   return [...targets].map(([id, titleNorm]) => ({ id, titleNorm }));
 }
 
+/** Las de `readFoldedTitleTargets` que están en `onlyIds`, leídas por id: sin buscar el título en la biblioteca. */
+export function readFoldedTitleTargetsAmong(
+  db: DatabaseSync,
+  title: string,
+  onlyIds: readonly string[]
+): FoldedTitleTarget[] {
+  const needle = foldFileName(title);
+  if (!needle) return [];
+  const rows = db
+    .prepare(
+      `SELECT id, title_norm FROM notes
+       WHERE id IN (SELECT value FROM json_each(?)) AND deleted = 0 AND trashed_at IS NULL`
+    )
+    .all(JSON.stringify(onlyIds)) as Array<Record<string, unknown>>;
+  return rows
+    .map((row) => ({ id: String(row.id), titleNorm: String(row.title_norm ?? '') }))
+    .filter(({ titleNorm }) => foldFileName(titleNorm) === needle);
+}
+
 /**
  * Las notas que enlazan a alguna de `noteIds`, por id o por título, sin contar el enlace de una nota
  * a sí misma: la regla de `backlinks` del motor, en una consulta en vez de una por página. Sin

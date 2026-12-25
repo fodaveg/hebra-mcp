@@ -280,6 +280,11 @@ export function createHttpApp(options: CreateHttpAppOptions): Express {
     }
     const reach = auth.reach ? auth.reach(req) : FULL_REACH;
     if (!reach) { sendJsonRpcError(res, 401, -32000, 'Token no válido.'); return; }
+    // Muchas llamadas juntas suman una diferencia de tiempo que en una no se ve (SPEC.md §12.12).
+    if (reach.kind === 'notes' && requestedCalls(req.body).length > 1) {
+      sendJsonRpcError(res, 400, -32600, 'Una credencial de notas admite una sola llamada a una herramienta por petición.');
+      return;
+    }
     const account = auth.account?.(req) ?? null;
     if (!account) {
       if (auth.account) { sendJsonRpcError(res, 401, -32000, 'Token no válido.'); return; }

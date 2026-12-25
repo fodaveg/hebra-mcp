@@ -103,6 +103,8 @@ export class PrivacyFilter implements LiveFolders {
   /** Ids de las notas vivas bloqueadas que leyó `ensureLockedNotes` (`undefined` si no se
    *  llamó): los candidatos de `hasHiddenLockedNote` sin la biblioteca entera. */
   private lockedCandidates: readonly string[] | undefined;
+  /** Donde se busca una carpeta por su ruta: todas o, con una credencial de notas, `narrowFolders`. */
+  private reachableFolders: FolderIndex;
 
   private constructor(
     private readonly folders: FolderIndex,
@@ -115,6 +117,7 @@ export class PrivacyFilter implements LiveFolders {
      *  ya viene entero. */
     private readonly source?: PrivacySource
   ) {
+    this.reachableFolders = folders;
     this.privateTags = new Set(config.privateTags);
     this.onlyNoteIds = config.onlyNoteIds && new Set(config.onlyNoteIds);
     this.privateFolderPaths = config.privateFolders;
@@ -156,10 +159,23 @@ export class PrivacyFilter implements LiveFolders {
    * depende solo de carpetas y configuración (`unresolved`, `isFolderHidden`, `folderPath`,
    * `hidesAnyTag`, `isTagHidden`…) ya funciona; para juzgar notas, antes `ensure(ids)` o
    * `ensureAll()` (comentario de cabecera). Nunca se guarda entre llamadas.
+   *
+   * Con una credencial de notas (`onlyNoteIds`) carga ya las suyas, 100 como mucho: de ellas salen las
+   * carpetas que alcanza (`reachableFolders`).
    */
   static async build(port: PrivacySource, config: PrivacyConfig): Promise<PrivacyFilter> {
     const list = await port.foldersList();
-    return new PrivacyFilter(FolderIndex.fromList(list), liveFolderIdsOf(list), LibraryIndex.lazy(), config, port);
+    const filter = new PrivacyFilter(FolderIndex.fromList(list), liveFolderIdsOf(list), LibraryIndex.lazy(), config, port);
+    if (config.onlyNoteIds) {
+      await filter.ensure(config.onlyNoteIds);
+      filter.narrowFolders(config.onlyNoteIds);
+    }
+    return filter;
+  }
+
+  /** Deja como carpetas alcanzables las de `noteIds` que se ven y sus antecesoras. */
+  private narrowFolders(noteIds: readonly string[]): void {
+    this.reachableFolders = this.folders.around(noteIds.flatMap((id) => this.visibleMeta(id)?.folderId ?? []));
   }
 
   /**
@@ -167,8 +183,17 @@ export class PrivacyFilter implements LiveFolders {
    * (`notesVisibilityIndexFor`); ninguna si ya estaban todas (o con `ensureAll` hecho). Después,
    * cada una se juzga igual que con el filtro entero. Un id que no existe, en la papelera o
    * purgado queda como desconocido: oculto. Devuelve el propio filtro, para encadenar.
+   *
+   * De una nota que la conexión no alcanza (D32) no se lee nada: ya está oculta, y leerla tardaría más
+   * si existe.
    */
   async ensure(ids: readonly string[]): Promise<this> {
+    return this.ensureToJudge(ids.filter((id) => this.reaches(id)));
+  }
+
+  /** `ensure` también con las que la conexión no alcanza, para `isPrivateNote`: si es privada la nota
+   *  que comparte los bytes de un adjunto. */
+  async ensureToJudge(ids: readonly string[]): Promise<this> {
     if (this.source) await this.library.ensure(this.source, ids);
     return this;
   }
@@ -244,7 +269,12 @@ export class PrivacyFilter implements LiveFolders {
   /** `true` si la nota no debe salir por NINGUNA herramienta: privada, o fuera de las que alcanza
    *  la conexión (D32). Las dos cosas responden igual que una que no existe. */
   isHiddenNote(id: string): boolean {
-    return (this.onlyNoteIds !== undefined && !this.onlyNoteIds.has(id)) || this.isPrivateNote(id);
+    return !this.reaches(id) || this.isPrivateNote(id);
+  }
+
+  /** ¿Alcanza la conexión esta nota (D32)? No dice si existe ni si es privada. */
+  reaches(id: string): boolean {
+    return this.onlyNoteIds?.has(id) ?? true;
   }
 
   /**
@@ -325,7 +355,7 @@ export class PrivacyFilter implements LiveFolders {
   async ensureLockedNotes(port: Pick<HebraLibraryPort, 'lockedLiveNoteIds'>): Promise<this> {
     if (this.library.isFull() || this.lockedCandidates !== undefined) return this;
     const ids = await port.lockedLiveNoteIds();
-    if (this.privateTags.size === 0) await this.ensure(ids);
+    if (this.privateTags.size === 0) await this.ensureToJudge(ids);
     this.lockedCandidates = ids;
     return this;
   }
@@ -428,9 +458,9 @@ export class PrivacyFilter implements LiveFolders {
       .map((child) => ({ ...child, hidden: this.hiddenFolderIds.has(child.id) }));
   }
 
-  /** Ella y todas sus descendientes. */
+  /** Ella y todas sus descendientes que alcanza la conexión. */
   folderSubtree(folderId: string): string[] {
-    return this.folders.subtree(folderId);
+    return this.reachableFolders.subtree(folderId);
   }
 
   /**
@@ -451,14 +481,15 @@ export class PrivacyFilter implements LiveFolders {
   }
 
   /** Id de la carpeta que corresponde a una ruta escrita por la persona (`folder?` de
-   *  `hebra_search`/`hebra_list_notes`, SPEC.md §5), o `undefined` si no existe. */
+   *  `hebra_search`/`hebra_list_notes`, SPEC.md §5), o `undefined` si no existe o la conexión no
+   *  la alcanza. */
   folderIdForPath(path: string): string | undefined {
     const segments = path
       .split('/')
       .map((segment) => segment.trim().toLowerCase())
       .filter((segment) => segment.length > 0);
     if (segments.length === 0) return ROOT_FOLDER_ID;
-    return this.folders.idForPath(segments);
+    return this.reachableFolders.idForPath(segments);
   }
 
   /** Etiquetas HOJA de una nota (sin los ancestros que `note_tags` guarda de más), para

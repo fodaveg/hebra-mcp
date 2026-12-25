@@ -125,7 +125,7 @@ export class FileFilter {
    *  fichero por la regla (b). Cerrado ante la duda: una nota que el filtro de su estado
    *  no conoce cuenta como oculta. Con un `live` perezoso, quien pasa refs que no salen de
    *  `FilesIndex.refs` (las de `notesLinkingBlobs`) carga antes sus notas vivas con
-   *  `live.ensure`.
+   *  `live.ensureToJudge`.
    *
    *  Cuenta que sea privada, no que esté fuera de una credencial de notas (D32): los bytes de un
    *  adjunto son también de la nota enlazada, y rechazarlos diría que hay otra que los usa. */
@@ -159,7 +159,7 @@ export class FileFilter {
     config: PrivacyConfig
   ): Promise<FileFilter> {
     const index = await port.filesIndex();
-    await live.ensure(index.refs.filter((ref) => !ref.noteTrashed).map((ref) => ref.noteId));
+    await live.ensureToJudge(index.refs.filter((ref) => !ref.noteTrashed).map((ref) => ref.noteId));
     await live.ensureLockedNotes(port);
     return new FileFilter(live, index, config);
   }

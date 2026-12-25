@@ -52,15 +52,36 @@ export class FolderIndex {
       index.parents.set(folder.id, { parentId: folder.parentId, state: folder.parentState });
       index.names.set(folder.id, folder.name);
     }
-    for (const folder of folders) {
-      if (folder.id === ROOT_FOLDER_ID) continue;
-      const key = privacyPathKey(folderPathSegments(folder.id, index.parents, index.names));
-      const ids = index.idsByPath.get(key);
-      if (ids) ids.push(folder.id);
-      else index.idsByPath.set(key, [folder.id]);
-    }
-    for (const ids of index.idsByPath.values()) ids.sort();
+    index.indexPaths();
     return index;
+  }
+
+  /** Solo `folderIds` y sus antecesoras: lo que alcanza una credencial de notas (SPEC.md §12.12). Una
+   *  ruta o un subárbol de fuera no existen aquí, ni hacen tardar más. */
+  around(folderIds: Iterable<string>): FolderIndex {
+    const index = new FolderIndex();
+    for (const start of folderIds) {
+      let id: string | null = start;
+      while (id !== null && !index.parents.has(id) && this.parents.has(id)) {
+        const parent: EffectiveParent = this.parents.get(id)!;
+        index.parents.set(id, parent);
+        index.names.set(id, this.names.get(id)!);
+        id = parent.parentId;
+      }
+    }
+    index.indexPaths();
+    return index;
+  }
+
+  private indexPaths(): void {
+    for (const id of this.parents.keys()) {
+      if (id === ROOT_FOLDER_ID) continue;
+      const key = privacyPathKey(folderPathSegments(id, this.parents, this.names));
+      const ids = this.idsByPath.get(key);
+      if (ids) ids.push(id);
+      else this.idsByPath.set(key, [id]);
+    }
+    for (const ids of this.idsByPath.values()) ids.sort();
   }
 
   /** `folderPath` para enseñar (SPEC.md §5): vacío para la raíz. */
