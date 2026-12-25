@@ -60,6 +60,7 @@ import { applyConnectionMemoryPragmas, LIBRARY_CACHE_SIZE_KIB, openNodeSqliteCon
 import {
   readFoldedTitleTargets,
   readLinkSources,
+  readLinkSourcesAmong,
   readPropCounts,
   readPropsMatches,
   readPropValuesOfNotes,
@@ -609,8 +610,10 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
     return this.read(() => readFoldedTitleTargets(this.db, title).map((target) => target.id));
   }
 
-  async linkSources(noteIds: readonly string[]): Promise<string[]> {
-    return this.read(() => readLinkSources(this.db, noteIds));
+  async linkSources(noteIds: readonly string[], onlyIds?: readonly string[]): Promise<string[]> {
+    return this.read(() => onlyIds === undefined
+      ? readLinkSources(this.db, noteIds)
+      : readLinkSourcesAmong(this.db, noteIds, onlyIds));
   }
 
   /**

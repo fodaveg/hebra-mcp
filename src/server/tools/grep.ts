@@ -65,7 +65,7 @@ import {
   type GrepPattern
 } from '../../store/grep';
 import type { GrepBodiesSession, GrepNoteRow } from '../../store/grep-sql';
-import { NoteRowsById } from '../../store/grep-notes';
+import { NoteRowsAmong, NoteRowsById, type NoteRowSource } from '../../store/grep-notes';
 import {
   RegexScanWorker,
   type OnNote,
@@ -341,14 +341,14 @@ export async function runGrep(
   }
 
   // Qué notas se miran, sin leer ningún cuerpo, en orden de id y desde el cursor, leídas del
-  // almacén por páginas (`NoteRowsById`, M2). Lo que no depende de la privacidad (bloqueada,
-  // cursor) se aplica al leerlas; la visibilidad, la carpeta, la etiqueta y el prefiltro, por
-  // tramos (`PendingNotes`).
-  const source = new NoteRowsById(
-    ctx.port,
-    start ? { id: start.id, inclusive: start.line > 0 } : null,
-    options.notesPage
-  );
+  // almacén por páginas (`NoteRowsById`, M2) o, con una credencial de notas, por id
+  // (`NoteRowsAmong`). Lo que no depende de la privacidad (bloqueada, cursor) se aplica al leerlas;
+  // la visibilidad, la carpeta, la etiqueta y el prefiltro, por tramos (`PendingNotes`).
+  const from = start ? { id: start.id, inclusive: start.line > 0 } : null;
+  const { onlyNoteIds } = ctx.privacyConfig;
+  const source: NoteRowSource = onlyNoteIds === undefined
+    ? new NoteRowsById(ctx.port, from, options.notesPage)
+    : new NoteRowsAmong(ctx.port, onlyNoteIds, from);
   const rows = {
     /** Las `max` siguientes sin bloquear (menos solo al acabar), con la línea por la que empezar. */
     async take(max: number): Promise<Pending[]> {

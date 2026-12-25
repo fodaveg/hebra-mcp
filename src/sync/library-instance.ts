@@ -1026,7 +1026,7 @@ function stablePort(current: () => NodeLibraryPort): InstancePort {
     titlesInFolder: (folderId) => current().titlesInFolder(folderId),
     propValuesOfNotes: (notes, keys, maxChars) => current().propValuesOfNotes(notes, keys, maxChars),
     notesByFoldedTitle: (title) => current().notesByFoldedTitle(title),
-    linkSources: (noteIds) => current().linkSources(noteIds),
+    linkSources: (noteIds, onlyIds) => current().linkSources(noteIds, onlyIds),
     notesVisibilityIndex: (): Promise<NoteVisibilityEntry[]> => current().notesVisibilityIndex(),
     notesVisibilityIndexFor: (ids: readonly string[]): Promise<NoteVisibilityEntry[]> =>
       current().notesVisibilityIndexFor(ids),

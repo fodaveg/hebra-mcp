@@ -135,6 +135,12 @@ describe('las suyas se leen enteras', () => {
     const version = await call(client, 'hebra_read_version',
       { id: library.versionedNoteId, versionId: library.versionedNoteVersionId });
     expect(version.text).toContain(VERSIONED_OLD_BODY.split('\n')[2]);
+    // También en la biblioteca personal, donde nadie dice quién editó, pedirlo es un error (§12.12);
+    // con la conexión entera se ignora, como siempre.
+    const authored = { id: library.versionedNoteId, versionId: library.versionedNoteVersionId, authors: true };
+    expect(await call(client, 'hebra_read_version', authored))
+      .toMatchObject({ failed: true, text: expect.stringContaining('invalid_input') });
+    expect((await call(await connect(FULL_REACH), 'hebra_read_version', authored)).failed).toBe(false);
     const attachment = await call(client, 'hebra_read_attachment',
       { id: library.attachmentsNoteId, attachmentId: library.attachments.text });
     expect(attachment.text).toContain(ATTACHMENT_TEXT.split('\n')[0]);

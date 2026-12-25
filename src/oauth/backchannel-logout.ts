@@ -29,8 +29,9 @@ import type { Request, Response } from 'express';
 import { decodeJwt, decodeProtectedHeader } from 'jose';
 import { logEvent } from '../log/logger';
 import type { LogoutJtiStore } from './logout-jtis';
+import { sha256 } from './sha256';
 import { BACKCHANNEL_LOGOUT_EVENT, MAX_JWT_LENGTH, SumegoError, type LogoutClaims, type SumegoOidc } from './sumego';
-import { sha256, type LogoutSelector } from './token-store';
+import type { LogoutSelector } from './token-store';
 
 export const LOGOUT_RATE_LIMIT = 60;
 export const LOGOUT_RATE_WINDOW_MS = 60_000;

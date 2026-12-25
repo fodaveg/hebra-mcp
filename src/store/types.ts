@@ -88,8 +88,10 @@ export interface PortSearchOptions {
    */
   embedded?: boolean;
   /**
-   * Buscar solo entre estas notas (las de una credencial de notas, SPEC.md §12.12), sin leer ninguna
-   * otra: lo que tarda no puede contar cuántas de fuera casan. Con ella, `embedded` no vale.
+   * Buscar solo entre estas notas (las de una credencial de notas, SPEC.md §12.12). De las demás no se
+   * lee la fila, el cuerpo, las etiquetas, las propiedades ni los enlaces. Sí se recorren sus
+   * apariciones en los índices de texto, que son uno para toda la biblioteca, y con `linksTo`, sus
+   * títulos: eso aún cuenta en lo que tarda. Con ella, `embedded` no vale.
    */
   onlyIds?: readonly string[];
 }
@@ -312,8 +314,9 @@ export interface HebraLibraryPort {
    *  de `SearchFilters.linksTo`. Sin filtro de privados: lo aplica quien llama. */
   notesByFoldedTitle(title: string): Promise<string[]>;
   /** Las notas que enlazan a alguna de esas, con la regla de `backlinks`, en una consulta. Sin
-   *  filtro de privados: lo aplica quien llama. */
-  linkSources(noteIds: readonly string[]): Promise<string[]>;
+   *  filtro de privados: lo aplica quien llama. `onlyIds`: solo las que están ahí, sin leer los
+   *  enlaces de las demás. */
+  linkSources(noteIds: readonly string[], onlyIds?: readonly string[]): Promise<string[]>;
   /** Carpeta EFECTIVA y etiquetas canónicas (con ancestros, como las guarda
    *  `note_tags`) de cada nota VIVA (ni papelera ni lápida). Para el filtro de
    *  privados (`src/privacy/`): antes se componía con `notesPage`/`noteRead` por nota

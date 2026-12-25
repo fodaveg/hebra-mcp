@@ -78,9 +78,6 @@ export interface SpaceVersionsDeps {
    *  abierto su contexto: `register-tools.ts` pasa el puerto de su biblioteca personal). Sin
    *  él, cuenta como cuenta el acceso al historial del espacio. */
   account?: object;
-  /** `ServerContext.hidesEditors`: la respuesta no dice quién editó (`withoutListEditors`,
-   *  `withoutReadEditors`). */
-  hidesEditors?: boolean;
 }
 
 /** Una cuenta sellada por el relé, con su nombre visible. */

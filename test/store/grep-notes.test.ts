@@ -12,7 +12,7 @@
  */
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { byId, NoteRowsById } from '../../src/store/grep-notes';
+import { byId, NoteRowsAmong, NoteRowsById, type NoteRowSource } from '../../src/store/grep-notes';
 import { grepNotePage, grepNoteRowsFor, type GrepNoteRow, type GrepNotesFrom } from '../../src/store/grep-sql';
 
 /** Ids donde el orden UTF-16 y el UTF-8 no coinciden, mezclados con ids normales. */
@@ -63,7 +63,7 @@ function fakePort(rows: readonly GrepNoteRow[]) {
 }
 
 /** Todo, pedido en tandas de 1, 2, 3… (sin relación con el tamaño de página). */
-async function drain(source: NoteRowsById): Promise<string[]> {
+async function drain(source: NoteRowSource): Promise<string[]> {
   const out: string[] = [];
   for (let size = 1; ; size = (size % 4) + 1) {
     const rows = await source.take(size);
@@ -100,6 +100,23 @@ describe('NoteRowsById: el orden de byId leyendo por páginas', () => {
         expect(got, JSON.stringify({ pageSize, from })).toEqual(expected(IDS, from));
         expect(Math.max(0, ...port.calls), 'ninguna página pasa de su tamaño').toBeLessThanOrEqual(pageSize);
       }
+    }
+  });
+
+  it('unas notas concretas (`NoteRowsAmong`), desde cualquier punto: esas, en el mismo orden y con una lectura', async () => {
+    const own = IDS.filter((_, index) => index % 2 === 0);
+    const starts: Array<GrepNotesFrom | null> = [null];
+    for (const id of [...IDS, 'aa']) starts.push({ id, inclusive: true }, { id, inclusive: false });
+    for (const from of starts) {
+      const asked: Array<readonly string[]> = [];
+      const port = {
+        grepNotesFor: async (ids: readonly string[]) => {
+          asked.push(ids);
+          return rowsFor(ids);
+        }
+      };
+      expect(await drain(new NoteRowsAmong(port, own, from)), JSON.stringify(from)).toEqual(expected(own, from));
+      expect(asked).toEqual([own]);
     }
   });
 

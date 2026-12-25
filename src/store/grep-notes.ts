@@ -35,13 +35,47 @@ function firstHighUnit(id: string): number {
   return -1;
 }
 
+/** ¿Va `id` en `from` o detrás, en el orden de `byId`? */
+function isFrom(from: GrepNotesFrom | null, id: string): boolean {
+  if (from === null) return true;
+  const order = byId(id, from.id);
+  return order > 0 || (order === 0 && from.inclusive);
+}
+
+/** Filas de notas vivas en orden de `byId`, por tandas. */
+export interface NoteRowSource {
+  /** Las `max` siguientes; menos solo al acabar (y ninguna si ya no queda nada). */
+  take(max: number): Promise<GrepNoteRow[]>;
+}
+
+/**
+ * Las notas vivas de `ids` (las de una credencial de notas, SPEC.md §12.12) desde `from`, leídas por
+ * id en la primera tanda: nada de lo que hay fuera de la lista añade trabajo.
+ */
+export class NoteRowsAmong implements NoteRowSource {
+  private rows: GrepNoteRow[] | null = null;
+
+  constructor(
+    private readonly port: Pick<HebraLibraryPort, 'grepNotesFor'>,
+    private readonly ids: readonly string[],
+    private readonly from: GrepNotesFrom | null
+  ) {}
+
+  async take(max: number): Promise<GrepNoteRow[]> {
+    this.rows ??= (await this.port.grepNotesFor(this.ids))
+      .filter(({ id }) => isFrom(this.from, id))
+      .sort((left, right) => byId(left.id, right.id));
+    return this.rows.splice(0, max);
+  }
+}
+
 /**
  * Las notas vivas (también las bloqueadas: quien llama decide) en orden de `byId`, desde `from`
  * (la de ese id entra con `inclusive`), de `take` en `take`, leyendo del almacén por páginas. Cada
  * página es una lectura aparte: lo que cambie entre dos se ve con su fila de ese momento, como ya
  * pasaba con los tramos y los lotes de las dos herramientas.
  */
-export class NoteRowsById {
+export class NoteRowsById implements NoteRowSource {
   /** Listas para dar, ya en orden. */
   private ready: GrepNoteRow[] = [];
   private readyAt = 0;
@@ -61,14 +95,13 @@ export class NoteRowsById {
     } else {
       // Desde el trozo de `from` anterior a su primera unidad desde U+D800 (con un id UUID, el id
       // entero): toda id que vaya detrás de `from` en `byId` va detrás de ese trozo en los bytes
-      // (cabecera). Lo de en medio que no toca lo descarta `inRange`.
+      // (cabecera). Lo de en medio que no toca lo descarta `isFrom`.
       const cut = firstHighUnit(from.id);
       this.after = cut < 0 ? from : { id: from.id.slice(0, cut), inclusive: true };
     }
   }
 
-  /** Las `max` siguientes; menos solo al acabar (y ninguna si ya no queda nada). Por tandas y no
-   *  de una en una: una espera por página, no por nota. */
+  /** Por tandas y no de una en una: una espera por página, no por nota. */
   async take(max: number): Promise<GrepNoteRow[]> {
     const out: GrepNoteRow[] = [];
     while (out.length < max) {
@@ -83,19 +116,13 @@ export class NoteRowsById {
     return out;
   }
 
-  private inRange(row: GrepNoteRow): boolean {
-    if (this.from === null) return true;
-    const order = byId(row.id, this.from.id);
-    return order > 0 || (order === 0 && this.from.inclusive);
-  }
-
   private async readPage(): Promise<void> {
     const rows = await this.port.grepNotesPage(this.after, this.pageSize);
     const out: GrepNoteRow[] = [];
     const closeRun = (): void => {
       if (this.run.length === 0) return;
       this.run.sort((left, right) => byId(left.id, right.id));
-      for (const row of this.run) if (this.inRange(row)) out.push(row);
+      for (const row of this.run) if (isFrom(this.from, row.id)) out.push(row);
       this.run = [];
     };
     for (const row of rows) {
@@ -104,7 +131,7 @@ export class NoteRowsById {
         continue;
       }
       closeRun();
-      if (this.inRange(row)) out.push(row);
+      if (isFrom(this.from, row.id)) out.push(row);
     }
     if (rows.length < this.pageSize) {
       this.exhausted = true;

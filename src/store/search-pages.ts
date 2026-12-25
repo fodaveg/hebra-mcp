@@ -25,7 +25,7 @@ import {
 } from '../hebra';
 import { FolderIndex } from '../privacy/folder-index';
 import { hasSearchBodyColumn } from './grep-sql';
-import { readFoldedTitleTargets } from './props-sql';
+import { readFoldedTitleTargets, readLinkSourcesAmong, type FoldedTitleTarget } from './props-sql';
 
 export type SearchHit = SearchPage['items'][number];
 type Bind = Array<string | number>;
@@ -65,8 +65,46 @@ function folderClause(engine: SqliteLibraryEngine, scope: NotesScope | null, bin
   return ' AND n.folder_id = ?';
 }
 
+/** Las tablas que Hebra deriva del cuerpo, con la columna por la que se filtra una nota. */
+const DERIVED_COLUMN = { note_tags: 'tag', note_props: 'key' } as const;
+
 /**
- * `props` y `linksTo` como condiciones, con sus `?` en `bind`: las evalúa
+ * Que la nota tenga ese valor en la tabla derivada. Entre unas notas concretas se pregunta nota a
+ * nota: reunir antes todas las que lo tienen recorrería la etiqueta o la clave en la biblioteca entera.
+ */
+function derivedCondition(table: keyof typeof DERIVED_COLUMN, onlyIds: readonly string[] | undefined): string {
+  const matches = `d.${DERIVED_COLUMN[table]} = ?`;
+  return onlyIds === undefined
+    ? ` AND n.id IN (SELECT d.note_id FROM ${table} d WHERE ${matches})`
+    : ` AND EXISTS (SELECT 1 FROM ${table} d WHERE d.note_id = n.id AND ${matches})`;
+}
+
+/** Que la nota enlace a alguna de `targets`; entre unas notas concretas, mirando solo sus enlaces. */
+function linksCondition(
+  db: DatabaseSync,
+  targets: readonly FoldedTitleTarget[],
+  onlyIds: readonly string[] | undefined,
+  bind: Bind
+): string {
+  if (targets.length === 0) return ' AND 0';
+  if (onlyIds !== undefined) {
+    bind.push(JSON.stringify(readLinkSourcesAmong(db, targets.map(({ id }) => id), onlyIds)));
+    return ' AND n.id IN (SELECT value FROM json_each(?))';
+  }
+  const json = JSON.stringify(targets.map((target) => [target.id, target.titleNorm]));
+  bind.push(json, json);
+  return ` AND n.id IN (
+    SELECT l.src_note_id FROM json_each(?) t
+      JOIN links l ON l.target_kind = 'id' AND l.target = json_extract(t.value, '$[0]')
+      WHERE l.src_note_id <> json_extract(t.value, '$[0]')
+    UNION
+    SELECT l.src_note_id FROM json_each(?) t
+      JOIN links l ON l.target_kind = 'title' AND l.target = json_extract(t.value, '$[1]')
+      WHERE l.src_note_id <> json_extract(t.value, '$[0]'))`;
+}
+
+/**
+ * `tags`, `props` y `linksTo` como condiciones, con sus `?` en `bind`: las evalúa
  * SQLite una vez por consulta. Antes se pedían al motor todas las notas que los cumplen (su búsqueda
  * sin texto, de 200 en 200, con todas sus subconsultas en cada página), lo que paraba el hilo varios
  * segundos con una biblioteca grande. Son las reglas de `searchKeyed` del motor, que no las expone
@@ -76,40 +114,25 @@ function folderClause(engine: SqliteLibraryEngine, scope: NotesScope | null, bin
  * - `linksTo`: las notas con un enlace a alguna nota de ese título, por id o por título, sin contar
  *   el enlace de una nota a sí misma. Sin destinos, nada.
  */
-function filterConditions(db: DatabaseSync, filters: SearchFilters, bind: Bind): string {
+function filterConditions(db: DatabaseSync, { filters, onlyIds }: SearchRequest, bind: Bind): string {
   let conditions = '';
+  for (const tag of filters.tags ?? []) {
+    conditions += derivedCondition('note_tags', onlyIds);
+    bind.push(tag);
+  }
   for (const prop of filters.props ?? []) {
-    conditions += ' AND n.id IN (SELECT p.note_id FROM note_props p WHERE p.key = ?)';
+    conditions += derivedCondition('note_props', onlyIds);
     bind.push(prop.key.toLowerCase());
   }
   for (const title of filters.linksTo ?? []) {
-    const targets = readFoldedTitleTargets(db, title).map((target) => [target.id, target.titleNorm]);
-    if (targets.length === 0) {
-      conditions += ' AND 0';
-      continue;
-    }
-    const json = JSON.stringify(targets);
-    conditions += ` AND n.id IN (
-      SELECT l.src_note_id FROM json_each(?) t
-        JOIN links l ON l.target_kind = 'id' AND l.target = json_extract(t.value, '$[0]')
-        WHERE l.src_note_id <> json_extract(t.value, '$[0]')
-      UNION
-      SELECT l.src_note_id FROM json_each(?) t
-        JOIN links l ON l.target_kind = 'title' AND l.target = json_extract(t.value, '$[1]')
-        WHERE l.src_note_id <> json_extract(t.value, '$[0]'))`;
-    bind.push(json, json);
+    conditions += linksCondition(db, readFoldedTitleTargets(db, title), onlyIds, bind);
   }
   return conditions;
 }
 
 /** Lo que restringe una página además del texto: ámbito, filtros y cursor. */
 function noteConditions(engine: SqliteLibraryEngine, db: DatabaseSync, request: SearchRequest, bind: Bind): string {
-  let conditions = folderClause(engine, request.scope, bind);
-  for (const tag of request.filters.tags ?? []) {
-    conditions += ' AND n.id IN (SELECT t.note_id FROM note_tags t WHERE t.tag = ?)';
-    bind.push(tag);
-  }
-  conditions += filterConditions(db, request.filters, bind);
+  let conditions = folderClause(engine, request.scope, bind) + filterConditions(db, request, bind);
   if (request.cursor) {
     const after = decodeCursor(request.cursor, 1);
     conditions += ' AND (n.updated_at, n.id) < (?, ?)';

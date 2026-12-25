@@ -311,3 +311,27 @@ export function readLinkSources(db: DatabaseSync, noteIds: readonly string[]): s
     .all(ids, ids) as Array<Record<string, unknown>>;
   return rows.map((row) => String(row.id));
 }
+
+/**
+ * Las de `onlyIds` que daría `readLinkSources`, mirando solo los enlaces que salen de ellas: ir desde
+ * los destinos recorrería los de todas las notas que los enlazan. `CROSS JOIN` fija el orden: por
+ * título, SQLite pasaría por todas las notas que se llaman igual.
+ */
+export function readLinkSourcesAmong(
+  db: DatabaseSync,
+  noteIds: readonly string[],
+  onlyIds: readonly string[]
+): string[] {
+  const rows = db
+    .prepare(
+      `SELECT DISTINCT l.src_note_id AS id
+       FROM json_each(?) s CROSS JOIN links l INDEXED BY links_by_src ON l.src_note_id = s.value
+       WHERE EXISTS (
+         SELECT 1 FROM json_each(?) t CROSS JOIN notes d ON d.id = t.value
+         WHERE d.id <> l.src_note_id
+           AND ((l.target_kind = 'id' AND l.target = d.id)
+             OR (l.target_kind = 'title' AND l.target = d.title_norm AND d.title_norm <> '')))`
+    )
+    .all(JSON.stringify(onlyIds), JSON.stringify(noteIds)) as Array<Record<string, unknown>>;
+  return rows.map((row) => String(row.id));
+}

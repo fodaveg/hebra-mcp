@@ -6,7 +6,7 @@
  */
 import { randomBytes } from 'node:crypto';
 import { OAuthError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
-import { sha256 } from './token-store';
+import { sha256 } from './sha256';
 
 export const NOTE_CREDENTIAL_TTL_MS = 15 * 60_000;
 /** Vivas a la vez por conexión. Al llegar, no se da otra: retirar una en uso cortaría a quien la tiene. */

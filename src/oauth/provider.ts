@@ -32,9 +32,10 @@ import { TOKEN_EXCHANGE_GRANT } from './note-exchange';
 import { RevocationFile } from './owner';
 import { sendAgentRevokedPage, sendConsentExpiredPage, sendConsentPage, sendDeniedPage, sendFamilyRateLimitedPage,
   sendLibraryNotConnectedPage, sendLimitedConsentPage, sendPairingRevokedPage, sendUnavailablePage } from './pages';
+import { sha256 } from './sha256';
 import { SumegoError, type SumegoOidc } from './sumego';
 import type { RefreshSealer } from './sumego-refresh';
-import { familyRateKey, FamilyRateLimitedError, logoutMatches, sha256, TokenStore, type FamilyIdentity, type IssuedTokens, type LogoutSelector,
+import { familyRateKey, FamilyRateLimitedError, logoutMatches, TokenStore, type FamilyIdentity, type IssuedTokens, type LogoutSelector,
   type SumegoRefreshState, type VerifiedAccess } from './token-store';
 import { UUID } from './uuid';
 

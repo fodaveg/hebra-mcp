@@ -1791,6 +1791,16 @@ El dispositivo acumula tres secretos:
     (`src/store/search-pages.ts`), que no las expone sueltas. Un par de clave y valor o un título
     repetidos se pasan una vez. Sin ninguno de estos parámetros, la búsqueda no cambia ni hace ninguna
     consulta de más.
+  - **La raíz, en esa rama de subcadenas** (25 dic 2026; afecta a todas las conexiones con algo privado
+    configurado, no solo a la credencial de notas de §12.12): una nota viva cuya carpeta está en la
+    papelera cuenta como de la raíz, igual que en el motor y al listar. Antes solo contaba si la carpeta
+    ya se había borrado del todo, y `hebra_search` con `folder: "/"` la encontraba por palabra y no por
+    un trozo de palabra. No enseña nada que no se viera: la visibilidad se decide aparte.
+  - **Entre unas notas concretas** (`onlyIds`, §12.12), la rama de texto también es SQL propio
+    (`exactPageAmong`), porque la búsqueda del motor no admite esa lista. **Deuda**: cuando
+    `searchKeyed` de Hebra admita `onlyIds`, se borra `exactPageAmong` con lo que solo usa ella
+    (`matchingRows`, `filteredRows`) y se llama al motor. `test/store/only-ids.node.test.ts` compara
+    las dos y se queda.
   - **Los pares de `props` con valor no llegan nunca al motor** (3.ª revisión de D23, 5 nov 2026), con
     algo privado o sin nada privado. Con uno, el motor lee todos los valores no ASCII de esa clave en
     toda la biblioteca, también los de notas ocultas, y mete como parámetro SQL los que pliegan igual:
@@ -3420,20 +3430,28 @@ condiciones de los espacios y los privados siguen valiendo; nombrar una nota no 
 - `hebra_list_versions` y `hebra_read_version` no dicen quién editó: sin `editedBy` ni
   `namesResolved`, `purged` solo con `at`, y `authors: true` es `invalid_input`. Es lo mismo por lo que
   se rechaza `hebra_note_authors`.
-- No se lee ninguna nota de fuera para saltársela, porque el tiempo diría cuántas casan: `hebra_search`, `hebra_list_notes` y `hebra_links` pasan la lista al
-  almacén (`onlyIds`), que solo lee esas notas, en vez de pedir páginas de toda la biblioteca y
-  descartar. Los resultados, el orden y los cursores son los del motor
-  (`test/store/only-ids.node.test.ts`).
+- No se piden páginas de toda la biblioteca para descartar lo de fuera, porque el tiempo diría cuántas
+  notas casan. `hebra_search`, `hebra_list_notes` y `hebra_links` pasan la lista al almacén (`onlyIds`)
+  y `hebra_grep` lee sus filas por id (`grepNotesFor`): solo salen de ahí las filas y los cuerpos de
+  esas notas, y sus etiquetas, propiedades y enlaces se miran nota a nota, sin recorrer los de las
+  demás. Los resultados, el orden y los cursores son los del motor (`test/store/only-ids.node.test.ts`,
+  que comprueba también los planes de SQLite). Lo que sí se recorre de fuera, abajo.
 
 **Qué se puede deducir de lo de fuera, y se acepta.**
 
 - `versionId` es una secuencia de toda la biblioteca (límite C10, §5): entre dos versiones de una nota
   de la lista se ve que hubo actividad en otras, no cuáles ni qué. En un espacio es el `rev` del relé,
   con el mismo límite.
-- El índice de texto es uno: buscar recorre en él las apariciones de la palabra en toda la biblioteca,
-  y `linksTo`, los títulos iguales, sin leer ninguna nota de fuera. Queda una diferencia de tiempo que
-  crece con ellas, ya sin páginas ni cuerpos: con 3 000 notas, 2,0 ms si la palabra está en 1 500 de
-  fuera y 1,7 ms si no está en ninguna (eran 2,4 s y 1,2 ms). `hebra_grep` usa el mismo índice.
+- El índice de texto es uno: buscar recorre en él las apariciones de la palabra en toda la biblioteca.
+  Queda una diferencia de tiempo que crece con ellas, ya sin páginas ni cuerpos: con 3 000 notas,
+  2,0 ms si la palabra está en 1 500 de fuera y 1,7 ms si no está en ninguna (eran 2,4 s y 1,2 ms).
+  `hebra_grep` usa el mismo índice.
+- Los títulos iguales: `linksTo`, `hebra_read_note` por título y los enlaces por título de `hebra_links`
+  buscan ese título entero en toda la biblioteca y descartan las notas de fuera. No sale ninguna, pero
+  se lee la fila de cada homónima.
+- Los bytes compartidos: de cada adjunto de la nota se miran las notas y los ficheros que tienen esos
+  mismos bytes, porque si alguno es privado no se lee. Hay que mirar los de fuera para saberlo, y la
+  credencial no puede enlazar bytes que no estén ya en sus notas.
 
 **Cómo muere.** A los 15 min; al acabar su conexión por lo que sea (revocada, caducada, logout, cuenta
 retirada u `oauth-revoke-all`); o antes, con `/revoke` y el mismo `client_id`, que retira esa y no toca

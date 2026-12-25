@@ -42,7 +42,7 @@ async function sourcesOfTitle(ctx: ToolContext, title: string): Promise<Set<stri
   if (targets.length === 0) return null;
   // Deciden el resultado por estar visibles, sin enseñar nada de su fila.
   for (const target of targets) usageOf(ctx).noteVisible(target);
-  return new Set(await ctx.port.linkSources(targets));
+  return new Set(await ctx.port.linkSources(targets, ctx.privacyConfig.onlyNoteIds));
 }
 
 /** Los pares distintos, sin distinguir lo que el motor no distingue. */

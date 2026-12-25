@@ -11,7 +11,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { logEvent } from '../log/logger';
 import { readJsonOrNull, writeJsonAtomic } from './files';
-import { sha256 } from './token-store';
+import { sha256 } from './sha256';
 
 export const LOGOUT_JTIS_FILE = 'oauth-logout-jtis.json';
 /** Techo defensivo: con 60 logouts por minuto y dirección, de sobra para 11 min de vida. */

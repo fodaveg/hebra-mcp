@@ -145,6 +145,8 @@ export interface ToolContext {
   privacyConfig: PrivacyConfig;
   status: StatusSource;
   write?: WriteContext;
+  /** `ServerContext.hidesEditors`: ninguna versión dice quién la editó. */
+  hidesEditors?: boolean;
   /** Lo que usa la respuesta, para la puerta final (`./privacy-gate.ts`): uno por intento.
    *  Opcional para los tests que llaman a una herramienta directamente, sin puerta. */
   usage?: GateUsage;
@@ -226,6 +228,7 @@ export async function resolveToolContext(
     privacyConfig: config,
     status: ctx.status,
     write: ctx.write,
+    hidesEditors: ctx.hidesEditors,
     usage: new GateUsage(filter),
     epoch
   };

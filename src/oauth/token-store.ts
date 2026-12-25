@@ -33,10 +33,11 @@
  *   con su concesión. Crear familias tiene un ritmo por persona (`FAMILY_RATE_LIMIT` por hora) que
  *   solo la frena a ella. Vive en memoria: un reinicio lo pone a cero.
  */
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { logEvent } from '../log/logger';
 import { readJsonOrNull, tokensFilePath, writeJsonAtomic } from './files';
 import { sameBinding, type ActiveGrant, type Binding } from './backchannel';
+import { sha256 } from './sha256';
 
 export const ACCESS_TOKEN_TTL_MS = 60 * 60_000;
 const MAX_ACCESS_PER_FAMILY = 4;
@@ -159,11 +160,6 @@ export class FamilyRateLimitedError extends Error {
  */
 export function familyRateKey(identity: FamilyIdentity | null | undefined, accountId: string): string {
   return identity ? `sub:${identity.sub}` : `account:${accountId}`;
-}
-
-/** Huella con la que se guarda un token: nunca el token. */
-export function sha256(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
 /** Igualdad de dos hashes hex en tiempo constante. */

@@ -4,9 +4,11 @@
  * que él da sobre toda la biblioteca quedándose con esas notas, y se cuenta que con ella no se le
  * piden páginas de lo de fuera, porque lo que tardase contaría cuántas notas de fuera casan.
  */
+import type { DatabaseSync } from 'node:sqlite';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { NotesPage, NotesScope, SearchFilters, SearchPage, SqliteLibraryEngine } from '../../src/hebra';
 import { resolveToolContext } from '../../src/server/context';
+import { runGrep } from '../../src/server/tools/grep';
 import { runLinks } from '../../src/server/tools/links';
 import { runListNotes } from '../../src/server/tools/list-notes';
 import { runSearch } from '../../src/server/tools/search';
@@ -150,33 +152,66 @@ describe('con `onlyIds` sale lo mismo que da el motor, solo de esas notas', () =
   });
 });
 
+it('las notas que enlazan a unas dadas, las mismas que sin la lista', async () => {
+  // El propio destino se enlaza a sí mismo por título y no cuenta; un homónimo suyo, sí.
+  const linked = await auditHarness(async (writer) => {
+    const target = await createNote(writer, null, '# Destino\n[[Destino]]\n');
+    const twin = await createNote(writer, null, '# Destino\n[[Destino]]\n');
+    const byTitle = await createNote(writer, null, '# Por título\n[[Destino]] y [[Destino]]\n');
+    const byId = await createNote(writer, null, `# Por id\n[[id:${target.id}]]\n`);
+    const outside = await createNote(writer, null, `# Fuera\n[[Destino]] [[id:${target.id}]]\n`);
+    const unlinked = await createNote(writer, null, '# Sin enlace\nnada\n');
+    return { target: target.id, twin: twin.id, byTitle: byTitle.id, byId: byId.id, outside: outside.id, unlinked: unlinked.id };
+  });
+  try {
+    const { target, twin, outside, ...inside } = linked.extra;
+    const own = [target, twin, ...Object.values(inside)];
+    for (const targets of [[target], [target, twin], [inside.unlinked], []]) {
+      const whole = await linked.port.linkSources(targets);
+      expect((await linked.port.linkSources(targets, own)).sort()).toEqual(whole.filter((id) => id !== outside).sort());
+    }
+    expect((await linked.port.linkSources([target], own)).sort()).toEqual([twin, inside.byTitle, inside.byId].sort());
+  } finally {
+    await linked.close();
+  }
+});
+
 describe('lo que hay fuera no añade trabajo', () => {
-  /** Llamadas al almacén de una herramienta con `limit: 1`, y cuántas llegan al motor sin la lista. */
-  async function callsWith(foreign: number): Promise<Record<string, number>> {
+  /** Dos notas propias entre `foreign` ajenas que casan con todo lo que se pregunta, y su contexto. */
+  async function crowdedLibrary(foreign: number) {
     const crowded = await auditHarness(async (writer) => {
       const target = await createNote(writer, null, '# Destino\ncuerpo\n');
-      const own = await createNote(writer, null, '# Propia\nzafiro [[Destino]]\n');
+      const own = await createNote(writer, null, '---\npiedra: azul\n---\n# Propia\nzafiro [[Destino]] #joya\n');
       for (let index = 0; index < foreign; index += 1) {
-        await createNote(writer, null, `# Ajena ${index}\nzafiro y supezafiros [[Destino]]\n`);
+        await createNote(writer, null,
+          `---\npiedra: azul\n---\n# Ajena ${index}\nzafiro y supezafiros [[Destino]] #joya\n`);
       }
       return { target: target.id, own: own.id };
     });
+    const ctx = await resolveToolContext({ ...crowded.serverContext,
+      privacyConfig: { privateFolders: [], privateTags: [], onlyNoteIds: [crowded.extra.target, crowded.extra.own] } });
+    return { crowded, ctx };
+  }
+
+  /** Llamadas al almacén de una herramienta con `limit: 1`, y cuántas llegan al motor sin la lista. */
+  async function callsWith(foreign: number): Promise<Record<string, number>> {
+    const { crowded, ctx } = await crowdedLibrary(foreign);
     try {
       const { target, own } = crowded.extra;
-      const ctx = await resolveToolContext({ ...crowded.serverContext,
-        privacyConfig: { privateFolders: [], privateTags: [], onlyNoteIds: [target, own] } });
       const inner = (crowded.port as unknown as { engine: SqliteLibraryEngine }).engine;
       const spies = {
         search: vi.spyOn(crowded.port, 'search'),
         notesPage: vi.spyOn(crowded.port, 'notesPage'),
         backlinks: vi.spyOn(crowded.port, 'backlinks'),
         engineSearch: vi.spyOn(inner, 'search'),
-        enginePage: vi.spyOn(inner, 'notesPage')
+        enginePage: vi.spyOn(inner, 'notesPage'),
+        grepPage: vi.spyOn(crowded.port, 'grepNotesPage')
       };
       expect((await runSearch(ctx, { query: 'zafiro', limit: 1 })).results.map(({ id }) => id)).toEqual([own]);
       expect((await runSearch(ctx, { query: 'afiro', limit: 1 })).results.map(({ id }) => id)).toEqual([own]);
       expect((await runListNotes(ctx, { limit: 1 })).notes).toHaveLength(1);
       expect((await runLinks(ctx, { id: target, limit: 1 })).backlinks.map(({ id }) => id)).toEqual([own]);
+      expect((await runGrep(ctx, { pattern: 'zafiro', limit: 1 })).matches.map(({ id }) => id)).toEqual([own]);
       return Object.fromEntries(Object.entries(spies).map(([name, spy]) => [name, spy.mock.calls.length]));
     } finally {
       await crowded.close();
@@ -184,8 +219,44 @@ describe('lo que hay fuera no añade trabajo', () => {
   }
 
   it('una nota de fuera o cuarenta: las mismas llamadas, y ninguna página del motor', async () => {
-    const calls = { search: 2, notesPage: 1, backlinks: 1, engineSearch: 0, enginePage: 0 };
+    const calls = { search: 2, notesPage: 1, backlinks: 1, engineSearch: 0, enginePage: 0, grepPage: 0 };
     expect(await callsWith(0)).toEqual(calls);
     expect(await callsWith(40)).toEqual(calls);
+  });
+
+  /** Los pasos de los planes de SQLite de todo lo que `run` consulta. */
+  async function plansOf(db: DatabaseSync, run: () => Promise<unknown>): Promise<string[]> {
+    const prepare = vi.spyOn(db, 'prepare');
+    await run();
+    const statements = prepare.mock.calls.map(([sql]) => sql).filter((sql) => /^\s*SELECT/iu.test(sql));
+    prepare.mockRestore();
+    return statements.flatMap((sql) =>
+      db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map(({ detail }) => String(detail)));
+  }
+
+  it('las etiquetas, las propiedades y los enlaces se miran por nota, no por etiqueta, clave ni destino', async () => {
+    const { crowded, ctx } = await crowdedLibrary(3);
+    try {
+      const { target, own } = crowded.extra;
+      const { db } = crowded.port as unknown as { db: DatabaseSync };
+      const filters = { tag: 'joya', props: [{ key: 'piedra', value: null }, { key: 'piedra', value: 'azul' }], linksTo: ['Destino'] };
+      const plans = await plansOf(db, async () => {
+        for (const query of ['zafiro', 'afiro', '']) {
+          expect((await runSearch(ctx, { query, ...filters })).results.map(({ id }) => id), query).toEqual([own]);
+        }
+        expect((await runListNotes(ctx, { tag: 'joya' })).notes.map(({ id }) => id)).toEqual([own]);
+        expect((await runLinks(ctx, { id: target })).backlinks.map(({ id }) => id)).toEqual([own]);
+        expect((await runGrep(ctx, { pattern: 'zafiro', tag: 'joya' })).matches.map(({ id }) => id)).toEqual([own]);
+      });
+      expect(plans).toContainEqual(expect.stringContaining('(note_id=? AND tag=?)'));
+      expect(plans).toContainEqual(expect.stringContaining('(note_id=? AND key=?)'));
+      expect(plans).toContainEqual(expect.stringContaining('(src_note_id=?)'));
+      const wholeLibrary = /^SCAN (?:d|l|note_tags|note_props|links)\b|(?:note_tags|note_props|links)_by_\w+ (?!.*note_id=\?)/u;
+      expect(plans.filter((detail) => wholeLibrary.test(detail))).toEqual([]);
+      // Los destinos ya resueltos se leen por id: por título, cada enlace pasaría por sus homónimas.
+      expect(plans).not.toContainEqual(expect.stringMatching(/^SEARCH d USING INDEX notes_title_norm/u));
+    } finally {
+      await crowded.close();
+    }
   });
 });
