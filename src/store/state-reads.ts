@@ -26,22 +26,27 @@ export interface NoteStateRow {
   localSeq?: number;
 }
 
-/** `noteSummary` del motor por tandas, reducido a lo que las herramientas enseñan. Una nota
- *  purgada o inexistente falta del resultado. */
-export function noteStatesOf(engine: SqliteLibraryEngine, ids: readonly string[]): NoteStateRow[] {
-  const out: NoteStateRow[] = [];
+/** `NoteSummary` de Hebra: la fila de lista de una nota y su estado. */
+export type NoteSummaryRow = ReturnType<SqliteLibraryEngine['noteSummary']>['items'][number];
+
+/** `noteSummary` del motor por tandas. Una nota purgada o inexistente falta del resultado. */
+export function noteSummariesOf(engine: SqliteLibraryEngine, ids: readonly string[]): NoteSummaryRow[] {
+  const out: NoteSummaryRow[] = [];
   for (let start = 0; start < ids.length; start += NOTE_SUMMARY_CHUNK) {
-    for (const item of engine.noteSummary(ids.slice(start, start + NOTE_SUMMARY_CHUNK)).items) {
-      out.push({
-        id: item.id,
-        favorite: item.favorite,
-        archivedAt: item.archivedAt,
-        generalHidden: item.generalHidden === true,
-        ...(item.localSeq === undefined ? {} : { localSeq: item.localSeq })
-      });
-    }
+    out.push(...engine.noteSummary(ids.slice(start, start + NOTE_SUMMARY_CHUNK)).items);
   }
   return out;
+}
+
+/** `noteSummariesOf`, reducido a lo que las herramientas enseñan. */
+export function noteStatesOf(engine: SqliteLibraryEngine, ids: readonly string[]): NoteStateRow[] {
+  return noteSummariesOf(engine, ids).map((item) => ({
+    id: item.id,
+    favorite: item.favorite,
+    archivedAt: item.archivedAt,
+    generalHidden: item.generalHidden === true,
+    ...(item.localSeq === undefined ? {} : { localSeq: item.localSeq })
+  }));
 }
 
 /** Las carpetas de la papelera (`foldersTrashList`), de la última en entrar a la primera. */

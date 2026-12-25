@@ -15,8 +15,7 @@ import {
   type SqliteLibraryEngine
 } from '../hebra';
 import { FolderIndex } from '../privacy/folder-index';
-
-type SummaryRow = ReturnType<SqliteLibraryEngine['noteSummary']>['items'][number];
+import { noteSummariesOf, type NoteSummaryRow } from './state-reads';
 
 /** La posición de una fila: las claves del cursor del motor y su id, todo de mayor a menor. */
 interface Position {
@@ -31,7 +30,7 @@ function comparePositions(left: Position, right: Position): number {
   return left.id < right.id ? 1 : left.id > right.id ? -1 : 0;
 }
 
-function positionIn(scope: NotesScope, row: SummaryRow): Position {
+function positionIn(scope: NotesScope, row: NoteSummaryRow): Position {
   return scope.kind === 'archive'
     ? { keys: [row.archivedAt!], id: row.id }
     : { keys: [pinnedHereInScope(scope, row) ? 1 : 0, row.updatedAt], id: row.id };
@@ -50,7 +49,7 @@ function membership(
   db: DatabaseSync,
   ids: readonly string[],
   scope: NotesScope
-): (row: SummaryRow) => boolean {
+): (row: NoteSummaryRow) => boolean {
   if (scope.kind === 'all' || scope.kind === 'archive') return () => true;
   if (scope.kind === 'tag' && !scope.direct) {
     const tagged = idsWithTag(db, ids, scope.tag);
@@ -75,7 +74,7 @@ export function notesPageAmong(
   const archived = scope.kind === 'archive';
   const isMember = membership(engine, db, ids, scope);
   const after = cursor ? decodeCursor(cursor, archived ? 1 : 2) as Position : null;
-  const page = engine.noteSummary(ids).items
+  const page = noteSummariesOf(engine, ids)
     .filter((row) => row.trashedAt === null && (row.archivedAt !== null) === archived && isMember(row))
     .map((row) => ({ row, position: positionIn(scope, row) }))
     .filter(({ position }) => after === null || comparePositions(after, position) < 0)
