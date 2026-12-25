@@ -7,8 +7,9 @@
  * (una subconsulta, `withVisibleNotes`), y a JS solo llega lo que crece con los valores distintos
  * (etiquetas, carpetas, claves) o con la página.
  *
- * Las reglas son las de `PrivacyFilter.isHiddenNote` (`src/privacy/filter.ts`), y no una copia
- * escrita a mano: el filtro de la llamada las da en un `VisibleNotesScope`
+ * Las reglas son las de `PrivacyFilter.isPrivateNote` (`src/privacy/filter.ts`), sin el límite de una
+ * credencial de notas (`onlyNoteIds`): esas cuatro herramientas se rechazan con ella
+ * (`src/server/access/note-tools.ts`). No son una copia escrita a mano: el filtro de la llamada las da en un `VisibleNotesScope`
  * (`PrivacyFilter.notesScope()`), y la consulta las aplica sobre las mismas columnas que lee el
  * filtro (`VISIBILITY_COLUMNS` de `./privacy-sql.ts`). Una nota viva (ni papelera ni lápida) se ve
  * si a la vez:
@@ -42,7 +43,7 @@ import { inReadTransaction } from './grep-sql';
 export interface VisibleNotesScope {
   /** Las carpetas vivas que conoce el índice del filtro, con la raíz: una nota cuya carpeta
    *  efectiva no está entre ellas (una subcarpeta creada después de leer las carpetas, quizá
-   *  dentro de una privada) se oculta, como en `PrivacyFilter.isHiddenNote` (B2). */
+   *  dentro de una privada) se oculta, como en `PrivacyFilter.isPrivateNote` (B2). */
   readonly knownFolderIds: readonly string[];
   /** Las carpetas ocultas: privadas, sus descendientes y las que resolvió antes una ruta
    *  privada (`PrivacyFilter.isFolderHidden`). */

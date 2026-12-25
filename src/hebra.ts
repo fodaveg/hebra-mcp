@@ -34,6 +34,9 @@ export type { PropsFilterOp, PropsQueryFilter, PropsQueryFilters } from '../vend
 // comentarios de Obsidian): la condición del prefiltro de `hebra_grep` que mira el cuerpo
 // en bruto de las notas con comentarios (`src/store/grep-sql.ts`).
 export { searchBodyInUseSql } from '../vendor/hebra/src/lib/library/search-body';
+// La lista de una credencial de notas (`src/store/notes-among.ts`): si una fila de `noteSummary`
+// está anclada en el ámbito, con las reglas de la app.
+export { pinnedHereInScope } from '../vendor/hebra/src/lib/library/pin-places';
 export { SEARCH_MARK_START, SEARCH_MARK_END } from '../vendor/hebra/src/lib/library/types';
 export type { NoteMutationGuard, FolderMutationGuard } from '../vendor/hebra/src/lib/library/types';
 // El error del relé de Blob V2 (lo lanza `HttpBlobRelayV2`, ya empaquetado): `SyncRunner`

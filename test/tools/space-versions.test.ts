@@ -12,7 +12,11 @@
  */
 import * as Y from 'yjs';
 import { afterEach, describe, expect, it } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { spaceHistoryTransport } from '../../src/hebra';
+import type { ConnectionReach } from '../../src/server/access/reach';
+import { buildMcpServer } from '../../src/server/build-server';
 import { resolveToolContext, type DirectoryView, type ToolContext } from '../../src/server/context';
 import { ToolError } from '../../src/server/errors';
 import type { SpaceVersionsDeps } from '../../src/server/tools/space-versions';
@@ -61,6 +65,7 @@ interface FakeVersion {
 class FakeHistoryRelay {
   versions: FakeVersion[] = [];
   clients: Array<{ clientId: number; accountId: string; actorKind: 'app' | 'agent' }> = [];
+  purged: { accountId: string; actorKind: 'app' | 'agent'; at: string } | null = null;
   status: number | null = null;
   offline = false;
   /** Tamaño de página que fuerza el relé (para probar `nextBefore`). */
@@ -129,7 +134,8 @@ class FakeHistoryRelay {
         })),
         keys: [],
         nextBefore: more && last ? String(last.rev) : null,
-        recording: 'on'
+        recording: 'on',
+        purged: this.purged
       });
     }
     if (route === 'history/clients') return json({ clients: this.clients, nextAfter: null });
@@ -297,6 +303,32 @@ describe('versiones de una nota de espacio desde el relé (HS-5)', () => {
     expect((read as { changedBy: unknown }).changedBy).toEqual([
       { kind: 'account', author: 'Bea (agente)', accountId: BEA, actorKind: 'agent', isSelf: false, confirmed: true }
     ]);
+  });
+
+  it('con una credencial de notas, ni el listado ni la lectura dicen quién editó', async () => {
+    const { id, relay, deps } = await setup();
+    relay.purged = { accountId: GONE, actorKind: 'app', at: '2026-11-11T09:00:00.000Z' };
+    const root = { ...test!.serverContext, spaceHistory: deps.history };
+    const reader = async (reach: ConnectionReach) => {
+      const [a, b] = InMemoryTransport.createLinkedPair();
+      const client = new Client({ name: 'versiones', version: '1' });
+      await Promise.all([buildMcpServer(root, 'test', reach).connect(b), client.connect(a)]);
+      return async (name: string, args: Record<string, unknown>) =>
+        ((await client.callTool({ name, arguments: { id, ...args } })).content as Array<{ text: string }>)[0]!.text;
+    };
+    const whole = await reader({ kind: 'personal' });
+    expect(await whole('hebra_list_versions', {})).toContain(ANA);
+    expect(await whole('hebra_list_versions', {})).toContain(GONE);
+
+    const limited = await reader({ kind: 'notes', within: { kind: 'personal' }, noteIds: [id] });
+    const window = { windowStart: '2026-11-12T10:05:00.000Z', windowEnd: '2026-11-12T10:05:00.000Z' };
+    const newest = { versionId: 9, createdAt: '2026-11-12T10:05:00.000Z', ...window, byteLength: 109 };
+    const listed = await limited('hebra_list_versions', { limit: 1 });
+    expect(JSON.parse(listed)).toEqual({ id, source: 'server', recording: 'on',
+      purged: { at: '2026-11-11T09:00:00.000Z' }, versions: [newest], nextCursor: expect.stringMatching(/^vs1\./u) });
+    expect(JSON.parse(await limited('hebra_read_version', { versionId: 9 }))).toEqual(
+      { id, source: 'server', ...newest, body: `${VERSIONED_OLD_BODY}\nAñadido por el agente.` });
+    expect(await limited('hebra_read_version', { versionId: 9, authors: true })).toContain('invalid_input');
   });
 
   it('un clientID sin declarar es «Texto anterior», y uno de dos cuentas, «Autor sin confirmar»', async () => {

@@ -707,6 +707,7 @@ export function registerTools(
       ? {
           history: selected.spaceHistory,
           account: ctx.port,
+          hidesEditors: selected.hidesEditors === true,
           ...(ctx.directory ? { directory: ctx.directory } : {}),
           ...(selected.spaceId !== undefined ? { spaceId: selected.spaceId } : {})
         }

@@ -54,6 +54,10 @@ import {
   listServerVersions,
   readServerVersion,
   serverVersionBody,
+  withoutListEditors,
+  withoutReadEditors,
+  type AnonymousListOutput,
+  type AnonymousReadOutput,
   type LocalSourceReason,
   type ServerListOutput,
   type ServerReadOutput,
@@ -105,12 +109,12 @@ export async function runListVersions(
   ctx: ToolContext,
   input: { id: string; limit?: number; cursor?: string },
   space?: SpaceVersionsDeps
-): Promise<LocalListOutput | ServerListOutput> {
+): Promise<LocalListOutput | ServerListOutput | AnonymousListOutput> {
   const limit = effectiveLimit(input.limit, LIMITS.listVersions);
   if (space && isServerCursor(input.cursor)) {
     await requireLoadedVisibleNote(ctx, input.id);
     const server = await listServerVersions(ctx, space, { id: input.id, limit, cursor: input.cursor });
-    if (!('unavailable' in server)) return server;
+    if (!('unavailable' in server)) return space.hidesEditors ? withoutListEditors(server) : server;
     logEvent({ event: 'space.history_local', tool: 'hebra_list_versions', reason: server.unavailable });
     return {
       ...(await listLocalVersions(ctx, { id: input.id, limit })),
@@ -206,12 +210,14 @@ export async function runReadVersion(
   ctx: ToolContext,
   input: { id: string; versionId: number; authors?: boolean; source?: VersionSource },
   space?: SpaceVersionsDeps
-): Promise<ReadVersionOutput | ServerReadOutput> {
+): Promise<ReadVersionOutput | ServerReadOutput | AnonymousReadOutput> {
   if (!space && input.source === 'server') throw new ToolError('invalid_input');
+  // Pedir los autores donde no se dicen es un error, no una respuesta sin ellos.
+  if (space?.hidesEditors && input.authors === true) throw new ToolError('invalid_input');
   if (space && input.source !== 'local') {
     await requireLoadedVisibleNote(ctx, input.id);
     const server = await readServerVersion(ctx, space, input);
-    if (!('unavailable' in server)) return server;
+    if (!('unavailable' in server)) return space.hidesEditors ? withoutReadEditors(server) : server;
     // Pedida al servidor a propósito: nunca otra versión con el mismo número (D26).
     if (input.source === 'server') throw historyUnavailable('hebra_read_version', server.unavailable);
     // Sin `source`, una lectura (no escribe) cae a la de este dispositivo y lo dice.

@@ -10,8 +10,9 @@ import type { NextFunction, Request, Response } from 'express';
 import { InvalidRequestError, InvalidScopeError, InvalidTargetError, InvalidTokenError, OAuthError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { z } from 'zod';
 import { logEvent } from '../log/logger';
+import { BackchannelError } from './backchannel';
 import { MAX_NOTES_PER_CREDENTIAL, noteIdsOfScope, noteScope } from './connection-scope';
-import { NOTE_CREDENTIAL_TTL_MS, type NoteCredentials } from './note-credentials';
+import { NOTE_CREDENTIAL_TTL_MS, TooManyNoteCredentialsError, type NoteCredentials } from './note-credentials';
 import type { AccountAuthInfo } from './provider';
 
 export const TOKEN_EXCHANGE_GRANT = 'urn:ietf:params:oauth:grant-type:token-exchange';
@@ -69,9 +70,19 @@ export class NoteExchange {
   }
 }
 
-/** Un `subject_token` que no vale es `invalid_request` (RFC 8693 §2.2.2), sin decir por qué. */
+/**
+ * Un `subject_token` que no vale es `invalid_request` (RFC 8693 §2.2.2), sin decir por qué. Estar en el
+ * tope es un 429, que no gasta el cupo de fallos de la dirección. Lo demás es de Lumbre
+ * (`unavailable`) o de este servidor (`error`): el log dice cuál, sin su mensaje.
+ */
 function sendExchangeError(res: Response, error: unknown): void {
   const refusal = error instanceof InvalidTokenError ? new InvalidRequestError('subject_token no válido.') : error;
+  if (refusal instanceof TooManyNoteCredentialsError) {
+    res.setHeader('Retry-After', String(refusal.retryAfterSeconds));
+    res.status(429).json(refusal.toResponseObject());
+    return;
+  }
   if (refusal instanceof OAuthError) { res.status(400).json(refusal.toResponseObject()); return; }
+  logEvent({ event: 'oauth.token', grant: 'token_exchange', result: error instanceof BackchannelError ? 'unavailable' : 'error' });
   res.status(503).json({ error: 'temporarily_unavailable' });
 }

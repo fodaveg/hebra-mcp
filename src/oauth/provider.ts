@@ -27,7 +27,7 @@ import { sendTooManyRequests } from './failure-limit';
 import { GrantSecrets } from './grants';
 import { consentChoices, type ConsentChoice, type OrganizationsOf } from './limited-consent';
 import type { LoginProvider } from './login-config';
-import { NoteCredentials, type NoteCredential } from './note-credentials';
+import type { NoteCredential, NoteCredentials } from './note-credentials';
 import { TOKEN_EXCHANGE_GRANT } from './note-exchange';
 import { RevocationFile } from './owner';
 import { sendAgentRevokedPage, sendConsentExpiredPage, sendConsentPage, sendDeniedPage, sendFamilyRateLimitedPage,
@@ -239,7 +239,7 @@ export interface HebraOAuthProviderOptions {
   revocations: RevocationFile;
   tokens: TokenStore;
   /** Las credenciales de notas (D32); `/token` emite en el mismo almacén (`./note-exchange.ts`). */
-  noteCredentials?: NoteCredentials;
+  noteCredentials: NoteCredentials;
   grants: GrantSecrets;
   secrets: SecretStore;
   backchannel: LumbreBackchannel;
@@ -332,7 +332,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     this.backchannel = options.backchannel;
     this.clients = options.clients ?? new ClaudeClientsStore({ now: options.now });
     this.now = options.now ?? Date.now;
-    this.noteCredentials = options.noteCredentials ?? new NoteCredentials(this.now);
+    this.noteCredentials = options.noteCredentials;
     this.loginProvider = options.loginProvider ?? 'lumbre';
     this.sumego = options.sumego ?? null;
     this.sealer = options.sealer ?? null;
@@ -1416,7 +1416,8 @@ export class HebraOAuthProvider implements OAuthServerProvider {
       return entry !== undefined && entry.expiresAt > this.now();
     }
     if (body.grant_type === TOKEN_EXCHANGE_GRANT && typeof body.subject_token === 'string') {
-      return this.tokens.verifyAccess(body.subject_token, await this.revokedBefore()) !== null;
+      const access = this.tokens.verifyAccess(body.subject_token, await this.revokedBefore());
+      return access !== null && access.clientId === body.client_id;
     }
     return false;
   }
@@ -1511,14 +1512,14 @@ export class HebraOAuthProvider implements OAuthServerProvider {
   /** Lo que concede un access: el de una familia, o una credencial de notas que sale de ella (D32). */
   private resolveAccess(token: string, revokedBefore: number): ReachingAccess | null {
     const notes = this.noteCredentials.verify(token);
-    if (notes) return this.notesAccess(notes, revokedBefore);
+    if (notes) return this.narrowToNotes(notes, revokedBefore);
     const own = this.tokens.verifyAccess(token, revokedBefore);
     const reach = own && reachOfScope(own.scope);
     return own && reach && { ...own, reach };
   }
 
   /** Una credencial de notas vale mientras viva su familia, y nunca alcanza más que ella. */
-  private notesAccess({ familyId, noteIds, expiresAt }: NoteCredential, revokedBefore: number): ReachingAccess | null {
+  private narrowToNotes({ familyId, noteIds, expiresAt }: NoteCredential, revokedBefore: number): ReachingAccess | null {
     const source = this.tokens.liveConnection(familyId, revokedBefore);
     const within = source && reachOfScope(source.scope);
     if (!source || !within || within.kind === 'full') return null;

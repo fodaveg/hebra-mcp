@@ -24,14 +24,13 @@
  *
  * Nunca se registra ni se devuelve el `logout_token`, su `jti`, su `sid` ni su `sub`.
  */
-import { createHash } from 'node:crypto';
 import { isIPv6 } from 'node:net';
 import type { Request, Response } from 'express';
 import { decodeJwt, decodeProtectedHeader } from 'jose';
 import { logEvent } from '../log/logger';
 import type { LogoutJtiStore } from './logout-jtis';
 import { BACKCHANNEL_LOGOUT_EVENT, MAX_JWT_LENGTH, SumegoError, type LogoutClaims, type SumegoOidc } from './sumego';
-import type { LogoutSelector } from './token-store';
+import { sha256, type LogoutSelector } from './token-store';
 
 export const LOGOUT_RATE_LIMIT = 60;
 export const LOGOUT_RATE_WINDOW_MS = 60_000;
@@ -148,7 +147,7 @@ export class BackchannelLogout {
       fail('invalid'); return;
     } finally { this.release(); }
 
-    const jtiKey = createHash('sha256').update(claims.jti).digest('hex');
+    const jtiKey = sha256(claims.jti);
     if (this.inFlight.has(jtiKey) || this.options.jtis.has(claims.jti)) { fail('replayed'); return; }
     this.inFlight.add(jtiKey);
     try {

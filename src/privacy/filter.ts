@@ -498,9 +498,10 @@ export class PrivacyFilter implements LiveFolders {
   }
 
   /**
-   * Las reglas de `isHiddenNote` para aplicarlas DENTRO de una consulta, sin cargar ninguna nota
-   * (`VisibleNotesScope`, `src/store/visible-sql.ts`): las carpetas ocultas, las etiquetas
-   * privadas, si se ocultan las bloqueadas (A1) y la subida por las lápidas de una carpeta
+   * Las reglas de `isPrivateNote` para aplicarlas DENTRO de una consulta, sin cargar ninguna nota
+   * (`VisibleNotesScope`, `src/store/visible-sql.ts`). No llevan `onlyNoteIds`: por eso las
+   * herramientas que las usan se rechazan con una credencial de notas (`note-tools.ts`).
+   * Son las carpetas ocultas, las etiquetas privadas, si se ocultan las bloqueadas (A1) y la subida por las lápidas de una carpeta
    * guardada que no está viva (A2, con `climbFolder` y las rutas privadas de este filtro). Lo
    * usan los recuentos y listados que antes recorrían `visibleNotes()` (pieza A7 del plan de
    * memoria): `hebra_list_tags`, `hebra_list_folders`, `hebra_list_properties` y

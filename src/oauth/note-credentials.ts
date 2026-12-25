@@ -5,11 +5,21 @@
  * otra. Cada una apunta a la familia de la que sale, y quien la verifica exige que siga viva.
  */
 import { randomBytes } from 'node:crypto';
+import { OAuthError } from '@modelcontextprotocol/sdk/server/auth/errors.js';
 import { sha256 } from './token-store';
 
 export const NOTE_CREDENTIAL_TTL_MS = 15 * 60_000;
-/** Vivas a la vez por conexión. Solo acota memoria: pasado el tope cae la más antigua. */
+/** Vivas a la vez por conexión. Al llegar, no se da otra: retirar una en uso cortaría a quien la tiene. */
 export const MAX_NOTE_CREDENTIALS_PER_FAMILY = 32;
+
+/** La conexión ya tiene todas las que puede. Código propio: no es el cupo de fallos de la dirección. */
+export class TooManyNoteCredentialsError extends OAuthError {
+  static errorCode = 'too_many_note_credentials';
+
+  constructor(readonly retryAfterSeconds: number) {
+    super(`La conexión ya tiene ${MAX_NOTE_CREDENTIALS_PER_FAMILY} credenciales de notas vivas: retira una en /revoke o espera a que caduque.`);
+  }
+}
 
 /** Prefijo propio: ni `/token` la toma por un access con el que pedir otra, ni `/revoke` corta con ella la familia. */
 const PREFIX = 'hmcp_nt_';
@@ -28,8 +38,9 @@ export class NoteCredentials {
 
   constructor(private readonly now: () => number = Date.now) {}
 
+  /** Lanza `TooManyNoteCredentialsError` si la conexión está en su tope. */
   issue(source: { familyId: string; clientId: string }, noteIds: readonly string[]): string {
-    this.makeRoom(source.familyId);
+    this.requireRoom(source.familyId);
     const token = `${PREFIX}${randomBytes(32).toString('base64url')}`;
     this.byHash.set(sha256(token), {
       familyId: source.familyId,
@@ -51,14 +62,15 @@ export class NoteCredentials {
     return this.byHash.get(hash)?.clientId === clientId && this.byHash.delete(hash);
   }
 
-  /** Olvida las caducadas y, si la familia está en su tope, la más antigua de las suyas. */
-  private makeRoom(familyId: string): void {
+  /** Olvida las caducadas y rechaza si la familia sigue en su tope, con lo que le falta a la primera. */
+  private requireRoom(familyId: string): void {
     const now = this.now();
-    const own: string[] = [];
+    const own: NoteCredential[] = [];
     for (const [hash, credential] of this.byHash) {
       if (credential.expiresAt <= now) this.byHash.delete(hash);
-      else if (credential.familyId === familyId) own.push(hash);
+      else if (credential.familyId === familyId) own.push(credential);
     }
-    if (own.length >= MAX_NOTE_CREDENTIALS_PER_FAMILY) this.byHash.delete(own[0]!);
+    if (own.length < MAX_NOTE_CREDENTIALS_PER_FAMILY) return;
+    throw new TooManyNoteCredentialsError(Math.ceil((own[0]!.expiresAt - now) / 1000));
   }
 }

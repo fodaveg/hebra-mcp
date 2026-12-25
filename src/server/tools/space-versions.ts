@@ -78,6 +78,9 @@ export interface SpaceVersionsDeps {
    *  abierto su contexto: `register-tools.ts` pasa el puerto de su biblioteca personal). Sin
    *  él, cuenta como cuenta el acceso al historial del espacio. */
   account?: object;
+  /** `ServerContext.hidesEditors`: la respuesta no dice quién editó (`withoutListEditors`,
+   *  `withoutReadEditors`). */
+  hidesEditors?: boolean;
 }
 
 /** Una cuenta sellada por el relé, con su nombre visible. */
@@ -148,6 +151,27 @@ export interface ServerReadOutput extends ServerListedVersion {
   changedBy?: Array<Omit<AuthorRunOutput, 'text'>> | null;
   /** Solo con `authors: true` y sin autores calculados: por qué (ver `AuthorsReason`). */
   authorsReason?: AuthorsReason;
+}
+
+/** Los listados y lecturas de una credencial de notas (SPEC.md §12.12): sin nombres ni cuentas. */
+export type AnonymousListedVersion = Omit<ServerListedVersion, 'editedBy'>;
+export interface AnonymousListOutput extends Omit<ServerListOutput, 'purged' | 'namesResolved' | 'versions'> {
+  purged: { at: string } | null;
+  versions: AnonymousListedVersion[];
+}
+export type AnonymousReadOutput = AnonymousListedVersion & Pick<ServerReadOutput, 'id' | 'source' | 'body'>;
+
+function withoutEditedBy({ versionId, createdAt, windowStart, windowEnd, byteLength }: ServerListedVersion): AnonymousListedVersion {
+  return { versionId, createdAt, windowStart, windowEnd, byteLength };
+}
+
+export function withoutListEditors(output: ServerListOutput): AnonymousListOutput {
+  const { id, source, recording, purged, versions, nextCursor } = output;
+  return { id, source, recording, purged: purged && { at: purged.at }, versions: versions.map(withoutEditedBy), nextCursor };
+}
+
+export function withoutReadEditors(output: ServerReadOutput): AnonymousReadOutput {
+  return { id: output.id, source: output.source, ...withoutEditedBy(output), body: output.body };
 }
 
 /** Por qué `authors: true` no trajo autores: `too_large`, la nota tiene más versiones o más

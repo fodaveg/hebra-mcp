@@ -1788,7 +1788,7 @@ El dispositivo acumula tres secretos:
   - **Con algo privado configurado**, `hebra_search` usa la búsqueda segura (M6), cuya rama de
     subcadenas aplica estos filtros igual: `titleOnly` en sus consultas, y `linksTo` y las claves de
     `props` como condiciones de su SQL, con las reglas de `searchKeyed` del motor
-    (`src/store/search-safe.ts`), que no las expone sueltas. Un par de clave y valor o un título
+    (`src/store/search-pages.ts`), que no las expone sueltas. Un par de clave y valor o un título
     repetidos se pasan una vez. Sin ninguno de estos parámetros, la búsqueda no cambia ni hace ninguna
     consulta de más.
   - **Los pares de `props` con valor no llegan nunca al motor** (3.ª revisión de D23, 5 nov 2026), con
@@ -3382,6 +3382,7 @@ esas notas.
 | `client_id` | el de la conexión |
 | `subject_token` | su access vigente |
 | `subject_token_type` | `urn:ietf:params:oauth:token-type:access_token` |
+| `requested_token_type` | opcional; el mismo valor que `subject_token_type` |
 | `scope` | de 1 a 100 `hebra:read:note:<uuid en minúsculas>`, separados por espacios |
 | `resource` | opcional; el de este servidor |
 
@@ -3391,7 +3392,13 @@ con las notas concedidas sin repetir. No hay refresh: para seguir, se pide otra.
 - `invalid_request`: el `subject_token` no vale (caducado, revocado, de otro cliente, un refresh, una
   conexión `hebra:mcp` u otra credencial de notas; no dice cuál) o hay un campo que no se atiende.
   `invalid_scope`: algo que no es una nota, ninguna o más de 100. `invalid_target`: otro `resource`.
-  503 si Lumbre no responde. No comprueba que las notas existan: sería una forma de preguntarlo.
+  No comprueba que las notas existan: sería una forma de preguntarlo.
+- 429 `too_many_note_credentials`, con `Retry-After`: la conexión ya tiene 32 vivas. No se da otra ni
+  se retira ninguna, porque cortaría a quien la esté usando: hay que retirar una con `/revoke` o
+  esperar. No gasta el cupo de fallos de la dirección, cuyo 429 es `too_many_requests`.
+- 503 `temporarily_unavailable`: Lumbre no responde o falla este servidor. El log lo distingue
+  (`oauth.token`, `result: "unavailable"` o `"error"`), sin contenido.
+- No lleva CORS: es de servidor a servidor, y una página web no tiene por qué pedir una.
 
 **Qué alcanza.** Lo que alcanza su conexión, y de ahí solo esas notas. Las reglas de `space`, las
 condiciones de los espacios y los privados siguen valiendo; nombrar una nota no abre nada más.
@@ -3410,11 +3417,28 @@ condiciones de los espacios y los privados siguen valiendo; nombrar una nota no 
 - Un adjunto de una nota de la lista se lee aunque otra nota de fuera use los mismos bytes: rechazarlo
   diría que esa otra existe. Si la otra es privada, sigue sin leerse, como siempre.
 - El texto de una nota de la lista sale tal cual, con los títulos de otras notas que nombre.
+- `hebra_list_versions` y `hebra_read_version` no dicen quién editó: sin `editedBy` ni
+  `namesResolved`, `purged` solo con `at`, y `authors: true` es `invalid_input`. Es lo mismo por lo que
+  se rechaza `hebra_note_authors`.
+- No se lee ninguna nota de fuera para saltársela, porque el tiempo diría cuántas casan: `hebra_search`, `hebra_list_notes` y `hebra_links` pasan la lista al
+  almacén (`onlyIds`), que solo lee esas notas, en vez de pedir páginas de toda la biblioteca y
+  descartar. Los resultados, el orden y los cursores son los del motor
+  (`test/store/only-ids.node.test.ts`).
+
+**Qué se puede deducir de lo de fuera, y se acepta.**
+
+- `versionId` es una secuencia de toda la biblioteca (límite C10, §5): entre dos versiones de una nota
+  de la lista se ve que hubo actividad en otras, no cuáles ni qué. En un espacio es el `rev` del relé,
+  con el mismo límite.
+- El índice de texto es uno: buscar recorre en él las apariciones de la palabra en toda la biblioteca,
+  y `linksTo`, los títulos iguales, sin leer ninguna nota de fuera. Queda una diferencia de tiempo que
+  crece con ellas, ya sin páginas ni cuerpos: con 3 000 notas, 2,0 ms si la palabra está en 1 500 de
+  fuera y 1,7 ms si no está en ninguna (eran 2,4 s y 1,2 ms). `hebra_grep` usa el mismo índice.
 
 **Cómo muere.** A los 15 min; al acabar su conexión por lo que sea (revocada, caducada, logout, cuenta
 retirada u `oauth-revoke-all`); o antes, con `/revoke` y el mismo `client_id`, que retira esa y no toca
 la conexión. Se guarda solo su SHA-256 y solo en memoria: reiniciar el servidor las retira todas.
-Hasta 32 vivas por conexión; pedir otra retira la más antigua.
+Hasta 32 vivas por conexión.
 
 ## 13. Ficheros de trabajo con vuelta (D12, 10 oct 2026)
 

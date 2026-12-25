@@ -101,6 +101,8 @@ export interface ServerContext {
   spaceName?: () => string | null;
   /** Solo en un espacio (HS-5): su historial en el relé. */
   spaceHistory?: SpaceHistoryAccess;
+  /** Las versiones no dicen quién las editó: con una credencial de notas (SPEC.md §12.12). */
+  hidesEditors?: boolean;
   authorize?(): Promise<void>;
   port: HebraLibraryPort;
   /** La configuración de privados; con `privacyConfigSource`, la del arranque. */

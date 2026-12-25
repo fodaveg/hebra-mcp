@@ -87,6 +87,11 @@ export interface PortSearchOptions {
    * la nota se vea. Por defecto, `false`: solo título y cuerpo (`safeTextSearch`).
    */
   embedded?: boolean;
+  /**
+   * Buscar solo entre estas notas (las de una credencial de notas, SPEC.md §12.12), sin leer ninguna
+   * otra: lo que tarda no puede contar cuántas de fuera casan. Con ella, `embedded` no vale.
+   */
+  onlyIds?: readonly string[];
 }
 
 /** Lo que pide la puerta final (`src/server/privacy-gate.ts`): el sello de esas notas y,
@@ -252,14 +257,17 @@ export interface HebraLibraryPort {
   noteCreate(folderId?: string | null): Promise<NoteRow>;
   noteRead(id: string): Promise<NoteRow | null>;
   noteSave(input: NoteSaveInput): Promise<NoteSaveResult>;
-  notesPage(cursor: string | null, limit: number, scope?: NotesScope): Promise<NotesPage>;
+  /** `onlyIds`: solo esas notas, sin leer las demás (como `PortSearchOptions.onlyIds`), en los
+   *  ámbitos `all`, `folder`, `tag` y `archive`. */
+  notesPage(cursor: string | null, limit: number, scope?: NotesScope, onlyIds?: readonly string[]): Promise<NotesPage>;
   foldersList(): Promise<FoldersList>;
   tagsList(): Promise<TagsList>;
   /** `ref` es lo que iría entre `[[` y `]]` (sin alias): `id:…`, `Título`, `ruta/Título`. */
   resolveLink(ref: string): Promise<LinkResolution>;
   /** `resolveLink` de varias refs en UN turno de la cola, en el mismo orden. */
   resolveLinks(refs: readonly string[]): Promise<LinkResolution[]>;
-  backlinks(id: string, cursor?: string | null, limit?: number): Promise<NotesPage>;
+  /** `onlyIds`: solo los que salen de esas notas, sin leer los demás. */
+  backlinks(id: string, cursor?: string | null, limit?: number, onlyIds?: readonly string[]): Promise<NotesPage>;
   /** Sin `options.embedded`, solo título y cuerpo (el valor seguro, §6.3 M6). */
   search(
     q: string,

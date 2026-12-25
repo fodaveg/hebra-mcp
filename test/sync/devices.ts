@@ -11,6 +11,8 @@ import {
   LibrarySyncEngine,
   SqliteLibraryEngine,
   type LibrarySyncEvent,
+  type NotesPage,
+  type NotesScope,
   type SyncEngineIdentity
 } from '../../src/hebra';
 import { InMemoryLibraryRelay, LocalLibraryPort } from '../hebra-testing';
@@ -118,7 +120,7 @@ export async function appCreate(app: AppDevice, body: string): Promise<string> {
 
 /** Cuerpos de todas las notas vivas (incluidas copias de conflicto) de un puerto. */
 export async function allBodies(port: {
-  notesPage: NodeLibraryPort['notesPage'];
+  notesPage(cursor: string | null, limit: number, scope?: NotesScope): Promise<NotesPage>;
   noteRead: NodeLibraryPort['noteRead'];
 }): Promise<Array<{ id: string; body: string; conflictOf: string | null }>> {
   const page = await port.notesPage(null, 200, { kind: 'all' });

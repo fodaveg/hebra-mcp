@@ -142,7 +142,7 @@ export async function runListNotes(
     limit,
     startCursor,
     fetch: async (cursor, want) => {
-      const stored = await ctx.port.notesPage(cursor, storePageSize(want), scope);
+      const stored = await ctx.port.notesPage(cursor, storePageSize(want), scope, ctx.privacyConfig.onlyNoteIds);
       // `privacyLoad: 'lazy'` (A4): las notas de ESTA página del motor, antes de juzgarlas
       // (aquí y en `accept`); si la página se queda corta, la siguiente pasa también por aquí.
       await ctx.privacy.ensure(stored.items.map((item) => item.id));

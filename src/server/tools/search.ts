@@ -134,7 +134,7 @@ export async function runSearch(
       const stored = await ctx.port.search(input.query, cursor, storePageSize(want), {
         ...(tagFilter ? { tags: [tagFilter] } : {}),
         ...extra.filters
-      }, scope, { embedded });
+      }, scope, { embedded, onlyIds: ctx.privacyConfig.onlyNoteIds });
       // `privacyLoad: 'lazy'` (A4): las notas de ESTA página del motor, antes de que `accept`
       // las juzgue; si la página se queda corta, la siguiente pasa también por aquí.
       await ctx.privacy.ensure(stored.items.map((hit) => hit.id));

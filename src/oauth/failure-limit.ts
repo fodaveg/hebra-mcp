@@ -15,10 +15,11 @@
  *   expulsa la más antigua, como el cupo del back-channel logout (`./backchannel-logout.ts`).
  *
  * Una vez agotado, la dirección recibe 429 con `Retry-After`, salvo la petición que presenta una
- * credencial correcta (`isCorrect`): un refresh vigente o un código vigente. Esas no se adivinan
- * (256 y 192 bits, el código se quema al primer uso), así que dejarlas pasar no ayuda a la fuerza
- * bruta, y un cliente roto en un NAT de oficina no deja fuera a los demás. La comprobación va
- * después de agotar el cupo y no antes, y solo mira memoria: cuesta lo mismo que `verifyAccess`.
+ * credencial correcta (`isCorrect`): un refresh vigente, un código vigente o, en el intercambio por
+ * una credencial de notas, el `subject_token` vigente de ese cliente. Esas no se adivinan (256 bits,
+ * y 192 el código, que se quema al primer uso), así que dejarlas pasar no ayuda a la fuerza bruta, y
+ * un cliente roto en un NAT de oficina no deja fuera a los demás. La comprobación va después de agotar
+ * el cupo y no antes, y solo mira memoria: cuesta lo mismo que `verifyAccess`.
  * En `/authorize`, `/revoke` y `/register` no hay credencial que comprobar y el freno es total.
  */
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';

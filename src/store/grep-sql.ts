@@ -210,6 +210,12 @@ export function grepSubstringCandidates(
   return inReadTransaction(db, () => substringCandidatesNow(db, match, rowids));
 }
 
+/** ¿Tiene la base la columna `search_body` de TRA-18? Sin ella (un lector sobre una base que ningún
+ *  escritor abrió con TRA-18), el índice guarda el cuerpo tal cual, comentarios incluidos. */
+export function hasSearchBodyColumn(db: DatabaseSync): boolean {
+  return db.prepare(`SELECT 1 FROM pragma_table_info('notes') WHERE name = 'search_body'`).get() !== undefined;
+}
+
 function substringCandidatesNow(
   db: DatabaseSync,
   match: string,
@@ -228,10 +234,6 @@ function substringCandidatesNow(
   };
   keep(db.prepare('SELECT rowid AS rid FROM notes_trigram WHERE notes_trigram MATCH ?').all(match));
   keep(db.prepare('SELECT rowid AS rid FROM notes_trigram_pending').all());
-  // ¿Tiene la base la columna `search_body` de TRA-18? Sin ella (un lector sobre una base
-  // que ningún escritor abrió con TRA-18), el índice guarda el cuerpo tal cual, comentarios
-  // incluidos, y basta el índice.
-  const searchBody = db.prepare(`SELECT 1 AS ok FROM pragma_table_info('notes') WHERE name = 'search_body'`).get();
   keep(
     db
       .prepare(
@@ -246,7 +248,7 @@ function substringCandidatesNow(
       )
       .all(
         JSON.stringify(rowids),
-        searchBody === undefined ? 0 : 1,
+        hasSearchBodyColumn(db) ? 1 : 0,
         literal,
         lowerFoldSafeLiteral(literal) ? 0 : 1
       )

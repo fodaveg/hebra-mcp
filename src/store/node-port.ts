@@ -79,6 +79,7 @@ import {
   type FolderNoteTitle,
   type VisibleNotesScope
 } from './visible-sql';
+import { notesPageAmong } from './notes-among';
 import { hasValuedProps, safeTextSearch, searchCheckingValues } from './search-safe';
 import { FsBlobStore } from './blob-store-fs';
 import {
@@ -439,8 +440,15 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
     });
   }
 
-  async notesPage(cursor: string | null, limit: number, scope?: NotesScope): Promise<NotesPage> {
-    return this.read(() => this.engine.notesPage(cursor, limit, scope));
+  async notesPage(
+    cursor: string | null,
+    limit: number,
+    scope: NotesScope = { kind: 'all' },
+    onlyIds?: readonly string[]
+  ): Promise<NotesPage> {
+    return this.read(() => onlyIds === undefined
+      ? this.engine.notesPage(cursor, limit, scope)
+      : notesPageAmong(this.engine, this.db, onlyIds, { cursor, limit, scope }));
   }
 
   async foldersList(): Promise<FoldersList> {
@@ -462,8 +470,13 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
     return this.read(() => refs.map((ref) => resolveRef(this.engine, ref)));
   }
 
-  async backlinks(id: string, cursor: string | null = null, limit?: number): Promise<NotesPage> {
-    return this.read(() => this.engine.backlinks(id, cursor, limit));
+  async backlinks(
+    id: string,
+    cursor: string | null = null,
+    limit?: number,
+    onlyIds?: readonly string[]
+  ): Promise<NotesPage> {
+    return this.read(() => this.engine.backlinks(id, cursor, limit, onlyIds));
   }
 
   /** Con `options.embedded`, la búsqueda entera del motor (también por ficheros
@@ -481,10 +494,12 @@ export class NodeLibraryPort implements HebraLibraryPort, NoteWriteTarget {
       // Un `close()` forzado mientras se cedía el hilo: error con código, no una consulta sobre una conexión cerrada.
       if (this.closed) throw busyOtherInstance();
     };
+    const onlyIds = options?.onlyIds;
+    const source = { engine: this.engine, db: this.db, conn: this.conn, writable: this.writable, alive };
     const page = async (from: string | null, size: number | undefined, used: SearchFilters | null): Promise<SearchPage> => cleanSearchPage(
-      options?.embedded === true
+      options?.embedded === true && onlyIds === undefined
         ? this.engine.search(q, from, size, used, scope ?? null)
-        : await safeTextSearch(this.engine, this.db, q, from, size, used, scope ?? null, this.conn, this.writable, alive)
+        : await safeTextSearch(source, { query: q, cursor: from, limit: size, filters: used, scope: scope ?? null, onlyIds })
     );
     if (filters && hasValuedProps(filters)) {
       return this.walking(() => searchCheckingValues({

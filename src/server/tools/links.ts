@@ -177,7 +177,7 @@ export async function runLinks(
       startCursor: position.b,
       // Cada página del almacén se carga en el filtro antes de que `accept` (síncrono) la juzgue.
       fetch: async (cursor, want) => {
-        const page = await ctx.port.backlinks(input.id, cursor, storePageSize(want));
+        const page = await ctx.port.backlinks(input.id, cursor, storePageSize(want), ctx.privacyConfig.onlyNoteIds);
         await ctx.privacy.ensure(page.items.map((item) => item.id));
         return page;
       },

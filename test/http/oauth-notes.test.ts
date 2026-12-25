@@ -36,7 +36,8 @@ let personal: IssuedTokens;
 let organization: IssuedTokens;
 let full: IssuedTokens;
 let grant: ActiveGrant;
-let clockOffset: number;
+/** El reloj del servidor, parado: solo lo mueve cada prueba. */
+let clock: number;
 let brokerUp: boolean;
 let stderr: ReturnType<typeof vi.spyOn>;
 
@@ -60,8 +61,9 @@ async function seededAuth(config: HttpConfig) {
   personal = await issue(limitedScope({ kind: 'personal' }));
   organization = await issue(limitedScope({ kind: 'organization', orgId: 'a'.repeat(64) }));
   full = await issue(OAUTH_SCOPE);
+  clock = Date.now();
   const auth = await loadOAuthHttpAuth(dataDir, config, secrets, { backchannelFetch: broker,
-    env: { HEBRA_MCP_BACKCHANNEL_SECRET: '0123456789abcdef0123456789abcdef' }, now: () => Date.now() + clockOffset });
+    env: { HEBRA_MCP_BACKCHANNEL_SECRET: '0123456789abcdef0123456789abcdef' }, now: () => clock });
   if (!auth) throw new Error('auth absent');
   provider = auth.provider;
   return auth;
@@ -69,7 +71,6 @@ async function seededAuth(config: HttpConfig) {
 
 beforeEach(async () => {
   stderr = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
-  clockOffset = 0;
   brokerUp = true;
   context = await buildTestContext();
   app = await startTestHttpApp(context.serverContext, seededAuth);
@@ -99,6 +100,8 @@ async function errorOf(fields: Record<string, string>): Promise<string> {
   expect(response.status).toBe(400);
   return (await response.json() as { error: string }).error;
 }
+
+const logged = () => (stderr.mock.calls as unknown as [string][]).map(([line]) => String(line)).join('');
 
 const isAlive = (token: string) => provider.verifyAccessToken(token).then(() => true, () => false);
 
@@ -159,14 +162,27 @@ describe('pedir una credencial de notas', () => {
     }
   });
 
-  it('sin Lumbre responde 503, no una credencial', async () => {
-    brokerUp = false;
-    expect((await post('/token', request())).status).toBe(503);
+  it.each<[string, string, () => void]>([
+    ['sin Lumbre', 'unavailable', () => { brokerUp = false; }],
+    ['con un fallo propio', 'error', () => {
+      vi.spyOn(provider, 'verifyAccessToken').mockRejectedValue(new Error('detalle interno'));
+    }]
+  ])('%s responde 503 y el log dice de quién es, sin el mensaje', async (_, result, breakIt) => {
+    breakIt();
+    const response = await post('/token', request());
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: 'temporarily_unavailable' });
+    expect(logged()).toContain(`{"event":"oauth.token","grant":"token_exchange","result":"${result}"}`);
+    expect(logged()).not.toContain('detalle interno');
   });
 
   it('con el cupo de fallos de la dirección agotado, la petición correcta pasa', async () => {
     for (let index = 0; index < FAILURE_POLICIES['/token'].limit; index += 1) await errorOf({ subject_token: 'inventado' });
-    expect((await post('/token', request({ subject_token: 'inventado' }))).status).toBe(429);
+    const refused: Array<Record<string, string>> = [{ subject_token: 'inventado' }, { client_id: FRAGUA_DCR_CLIENT_ID }];
+    for (const wrong of refused) {
+      const response = await post('/token', request(wrong));
+      expect([response.status, await response.json()]).toEqual([429, expect.objectContaining({ error: 'too_many_requests' })]);
+    }
     await derive();
   });
 
@@ -179,9 +195,9 @@ describe('pedir una credencial de notas', () => {
 describe('cómo muere', () => {
   it('caduca sola, con la conexión de origen todavía viva', async () => {
     const token = await derive();
-    clockOffset = NOTE_CREDENTIAL_TTL_MS - 1000;
+    clock += NOTE_CREDENTIAL_TTL_MS - 1;
     expect(await isAlive(token)).toBe(true);
-    clockOffset = NOTE_CREDENTIAL_TTL_MS;
+    clock += 1;
     expect(await isAlive(token)).toBe(false);
     expect(await isAlive(personal.accessToken)).toBe(true);
   });
@@ -205,11 +221,22 @@ describe('cómo muere', () => {
     expect(await isAlive(token)).toBe(false);
   });
 
-  it('cada conexión tiene un tope de vivas: cae la más antigua, y solo de las suyas', async () => {
-    const foreign = await derive({ subject_token: organization.accessToken });
-    const issued: string[] = [];
-    for (let index = 0; index <= MAX_NOTE_CREDENTIALS_PER_FAMILY; index += 1) issued.push(await derive());
-    expect(await Promise.all([issued[0]!, issued[1]!, issued.at(-1)!, foreign].map(isAlive))).toEqual([false, true, true, true]);
+  it('en el tope de vivas de una conexión se rechaza la siguiente, sin retirar ninguna ni gastar cupo de fallos', async () => {
+    const issued = [await derive()];
+    clock += 60_000;
+    while (issued.length < MAX_NOTE_CREDENTIALS_PER_FAMILY) issued.push(await derive());
+    for (let index = 0; index <= FAILURE_POLICIES['/token'].limit; index += 1) {
+      const refused = await post('/token', request());
+      expect([refused.status, refused.headers.get('retry-after')]).toEqual([429, String(14 * 60)]);
+      expect(await refused.json()).toEqual({ error: 'too_many_note_credentials', error_description: expect.stringContaining('32') });
+    }
+    expect(await Promise.all(issued.map(isAlive))).toEqual(issued.map(() => true));
+    // Es por conexión, y retirar una o que caduque la primera deja pedir otra.
+    await derive({ subject_token: organization.accessToken });
+    await post('/revoke', { client_id: DCR_CLIENT_ID, token: issued[1]! });
+    await derive();
+    clock += NOTE_CREDENTIAL_TTL_MS - 60_000;
+    await derive();
   });
 });
 
@@ -218,10 +245,9 @@ describe('secretos', () => {
     const token = await derive();
     await errorOf({ subject_token: full.accessToken });
     await post('/revoke', { client_id: DCR_CLIENT_ID, token });
-    const logged = (stderr.mock.calls as unknown as [string][]).map(([line]) => String(line)).join('');
-    expect(logged).toContain('"grant":"token_exchange"');
+    expect(logged()).toContain('"grant":"token_exchange"');
     for (const secret of [token, personal.accessToken, full.accessToken, context.library.linkingNoteId]) {
-      expect(logged).not.toContain(secret);
+      expect(logged()).not.toContain(secret);
     }
   });
 

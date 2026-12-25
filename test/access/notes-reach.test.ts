@@ -17,6 +17,7 @@ import { buildMcpServer } from '../../src/server/build-server';
 import { buildTestContext, type TestContext } from '../fixtures/test-context';
 import { ATTACHMENT_TEXT, VERSIONED_OLD_BODY, type TestLibrary } from '../fixtures/test-library';
 import { TOOL_NAMES } from '../fixtures/tool-names';
+import { createNote, lockedBody, withEngine } from '../privacy/audit-harness';
 
 const MISSING = 'ffffffff-ffff-4fff-8fff-ffffffffffff';
 type Args = Record<string, unknown>;
@@ -149,6 +150,25 @@ describe('las suyas se leen enteras', () => {
     expect([await call(client, 'hebra_read_attachment', args), await call(client, 'hebra_list_attachments', args)])
       .toEqual(alone);
     expect(alone[0]!.failed).toBe(false);
+  });
+});
+
+describe('una nota bloqueada de fuera', () => {
+  // Sin etiquetas privadas, que ocultan toda bloqueada: aquí solo está fuera de la lista.
+  beforeEach(async () => {
+    await context.close();
+    context = await buildTestContext({ privateFolders: [['diario']], privateTags: [] });
+    library = context.library;
+  });
+
+  it('no tapa un adjunto propio con los bytes de un fichero suelto', async () => {
+    const client = await connectTo(library.attachmentsNoteId);
+    const args = { id: library.attachmentsNoteId, attachmentId: library.attachments.png };
+    await withEngine(context.sqlitePath, async (engine) => {
+      await engine.fileCreate(null, 'foto.png', library.attachments.png);
+      await createNote(engine, null, lockedBody('Cerrada', []));
+    });
+    expect((await call(client, 'hebra_read_attachment', args)).failed).toBe(false);
   });
 });
 

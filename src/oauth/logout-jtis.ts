@@ -7,10 +7,11 @@
  * back-channel logout responde 500 y el reintento de Sumego vale. Un fichero corrupto se
  * trata como vacío y se dice en el log: repetir un logout solo vuelve a cortar lo ya cortado.
  */
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { logEvent } from '../log/logger';
 import { readJsonOrNull, writeJsonAtomic } from './files';
+import { sha256 } from './token-store';
 
 export const LOGOUT_JTIS_FILE = 'oauth-logout-jtis.json';
 /** Techo defensivo: con 60 logouts por minuto y dirección, de sobra para 11 min de vida. */
@@ -19,8 +20,6 @@ const HEX64 = /^[0-9a-f]{64}$/;
 
 interface JtiEntry { hash: string; expiresAt: number }
 interface JtisFile { version: 1; jtis: JtiEntry[] }
-
-function sha256(value: string): string { return createHash('sha256').update(value, 'utf8').digest('hex'); }
 
 function validFile(value: unknown): value is JtisFile {
   if (!value || typeof value !== 'object') return false;

@@ -15,6 +15,7 @@
  */
 import { parsePublicOrigin } from '../http/config';
 import { DEFAULT_LUMBRE_APP_ORIGIN } from './backchannel';
+import { UUID } from './uuid';
 
 export type LumbreFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
 
@@ -41,14 +42,11 @@ function originOf(input: unknown): string | null {
   return null;
 }
 
-/** La forma exacta que Lumbre acepta en `X-Hebra-Mcp-Subject` (sin exigir versión del UUID). */
-const LUMBRE_SUBJECT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
 /**
  * Envuelve `base` para la cuenta de `sub`. Sin identidad, devuelve `base` sin tocar.
  * El `sub` va en minúsculas, igual que `hebraAccountIdOf`, y solo si tiene la forma que valida
- * Lumbre en `X-Hebra-Mcp-Subject` (UUID en minúsculas; cualquier otra cosa da 400). Un `sub`
- * que no la tiene, como el `__legacy_unclaimed__` de un vínculo heredado sin reclamar, no manda
+ * Lumbre en `X-Hebra-Mcp-Subject` (UUID en minúsculas, sin exigir versión; cualquier otra cosa da
+ * 400). Un `sub` que no la tiene, como el `__legacy_unclaimed__` de un vínculo heredado sin reclamar, no manda
  * NINGUNA de las dos cabeceras: Lumbre trata esa petición como la de antes de la identidad.
  */
 export function withLumbreIdentity(
@@ -59,7 +57,7 @@ export function withLumbreIdentity(
   const inner: LumbreFetcher = base ?? globalThis.fetch.bind(globalThis);
   if (!identity) return inner;
   const lowered = typeof sub === 'string' ? sub.toLowerCase() : '';
-  const subject = LUMBRE_SUBJECT.test(lowered) ? lowered : null;
+  const subject = UUID.test(lowered) ? lowered : null;
   return (input, init) => {
     const headers = new Headers(init?.headers);
     // Lo que traiga el llamador nunca se reenvía: ni a Lumbre (manda el envoltorio) ni a otros.
