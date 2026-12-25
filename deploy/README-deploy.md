@@ -786,6 +786,10 @@ Vuelta atrás, en el orden contrario y cada una por separado:
 - hebra-mcp a la versión anterior: las familias limitadas reciben 401. El fichero de tokens tiene el
   mismo formato, así que las de siempre no se tocan.
 
+Las credenciales de notas (D32, SPEC.md §12.12) solo están en hebra-mcp, en memoria: ni migración, ni
+variable, ni cambio en hebra-server. Va antes que el lanzador que las pide. Cada despliegue las retira
+todas y el lanzador pide otra; una versión anterior responde `unsupported_grant_type`.
+
 ## Copias de seguridad
 
 **Medido el 26 sep 2026** contra `scripts/backup-db.sh` y

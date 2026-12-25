@@ -2,6 +2,7 @@
 import { parsePublicOrigin } from '../http/config';
 import { isAcceptableOAuthClientId } from './clients';
 import { OAUTH_SCOPE } from './connection-scope';
+import { UUID } from './uuid';
 
 /**
  * Origen de Lumbre si no se configura `LUMBRE_APP_ORIGIN` (H36 del audit del 17 oct 2026).
@@ -13,7 +14,6 @@ export const DEFAULT_LUMBRE_APP_ORIGIN = 'https://app.lumbre.pro';
 export const LUMBRE_CALLBACK = 'https://mcp.hebra.pro/oauth/lumbre/callback';
 /** Tope de `Retry-After` que se toma en serio: más allá, la cabecera no se considera válida. */
 const MAX_RETRY_AFTER_S = 86_400;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const DEVICE = /^[0-9a-f]{32}$/;
 const VAULT = /^[0-9a-f]{32}$/;
 const HEX64 = /^[0-9a-f]{64}$/;

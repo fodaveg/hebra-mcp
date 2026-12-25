@@ -8,6 +8,16 @@ export type LimitedReach =
   /** `orgId`: el de `hebra_list_organizations`, 64 hex. */
   | { kind: 'organization'; orgId: string };
 
-export type ConnectionReach = { kind: 'full' } | LimitedReach;
+/** Lo que puede autorizar una persona: es lo que guarda una familia de tokens. */
+export type GrantedReach = { kind: 'full' } | LimitedReach;
 
-export const FULL_REACH: ConnectionReach = { kind: 'full' };
+/** Unas notas concretas dentro de lo que ya alcanza una conexión limitada (D32, SPEC.md §12.12). */
+export interface NotesReach {
+  kind: 'notes';
+  within: LimitedReach;
+  noteIds: readonly string[];
+}
+
+export type ConnectionReach = GrantedReach | NotesReach;
+
+export const FULL_REACH: GrantedReach = { kind: 'full' };

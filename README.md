@@ -288,7 +288,8 @@ o revocación. Repetir la conexión no publica dos cuentas ni mezcla secretos.
 
 Una conexión que pide `hebra:read`, como la de Fragua, solo lee, y solo una cosa que la persona elige
 al autorizarla: su biblioteca personal o los espacios de una organización abiertos a toda ella
-(`SPEC.md` §12.11). Las demás conexiones no cambian.
+(`SPEC.md` §12.11). Las demás conexiones no cambian. Con ella se puede pedir una credencial aún más
+estrecha, que dura 15 minutos y solo lee las notas de una lista (`SPEC.md` §12.12).
 
 Quitar una membresía o un permiso corta solo ese contenido compartido. Cerrar sesión corta las
 familias OAuth correspondientes; no borra la biblioteca. Retirar una cuenta es otra operación:

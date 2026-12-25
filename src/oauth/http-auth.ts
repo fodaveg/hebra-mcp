@@ -13,7 +13,8 @@
  *   públicos (`none`) y un `issuer` SIN barra final, igual que lumbre-mcp (el SDK usaría
  *   `URL.href`, con barra). Se monta ANTES del router del SDK, que también las sirve.
  * - `/authorize`, `/token`, `/register`, `/revoke`: el router del SDK (`mcpAuthRouter`)
- *   con el proveedor de `./provider.ts`, y delante los cupos de fallos por IP (`./failure-limit.ts`).
+ *   con el proveedor de `./provider.ts`, y delante los cupos de fallos por IP (`./failure-limit.ts`) y, en
+ *   `/token`, el intercambio por una credencial de notas (`./note-exchange.ts`, D32).
  * - `GET /oauth/lumbre/callback`: recibe la vuelta del consentimiento y
  *   confirma la aprobación por backchannel antes de emitir código.
  * - Con `HEBRA_MCP_LOGIN_PROVIDER=sumego` (D20, SPEC.md §12.9): `GET /oauth/sumego/callback`
@@ -43,6 +44,8 @@ import { installFailureLimits } from './failure-limit';
 import { GrantSecrets } from './grants';
 import { readLoginConfig } from './login-config';
 import { LogoutJtiStore } from './logout-jtis';
+import { NoteCredentials } from './note-credentials';
+import { NoteExchange, TOKEN_EXCHANGE_GRANT } from './note-exchange';
 import { RevocationFile } from './owner';
 import { OAUTH_SCOPE } from './connection-scope';
 import { HebraOAuthProvider, type AccountAuthInfo } from './provider';
@@ -128,11 +131,13 @@ export async function loadOAuthHttpAuth(
     }
   }
   logEvent({ event: 'oauth.start', families: tokens.liveFamilyCount(await revocations.current()) });
+  const noteCredentials = new NoteCredentials(now);
   const provider = new HebraOAuthProvider({
     issuer: config.publicOrigin,
     resource: config.resourceUrl,
     revocations,
     tokens,
+    noteCredentials,
     grants,
     secrets: secrets!,
     backchannel,
@@ -144,6 +149,11 @@ export async function loadOAuthHttpAuth(
     sealer: sumego ? await RefreshSealer.open(control) : null,
     accounts,
     multiuser: options.multiuser
+  });
+  const noteExchange = new NoteExchange({
+    credentials: noteCredentials,
+    connectionOf: (token) => provider.verifyAccessToken(token),
+    isOwnResource: (resource) => provider.sameResource(resource)
   });
   const logout = sumego
     ? new BackchannelLogout({ oidc: sumego, jtis: await LogoutJtiStore.open(dataDir, now),
@@ -165,7 +175,7 @@ export async function loadOAuthHttpAuth(
     registration_endpoint: `${origin}/register`,
     revocation_endpoint: `${origin}/revoke`,
     response_types_supported: ['code'],
-    grant_types_supported: ['authorization_code', 'refresh_token'],
+    grant_types_supported: ['authorization_code', 'refresh_token', TOKEN_EXCHANGE_GRANT],
     code_challenge_methods_supported: ['S256'],
     token_endpoint_auth_methods_supported: ['none'],
     revocation_endpoint_auth_methods_supported: ['none'],
@@ -237,6 +247,7 @@ export async function loadOAuthHttpAuth(
       app.use('/token', express.urlencoded({ extended: false }), (req: Request, res: Response, next: NextFunction) => {
         provider.guardFamilyRate(req, res, next);
       });
+      app.post('/token', noteExchange.handle);
       app.use(
         mcpAuthRouter({
           provider,

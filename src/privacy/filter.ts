@@ -98,6 +98,8 @@ export class PrivacyFilter implements LiveFolders {
    *  en momentos distintos (`ensure`), una fila vieja de otra nota podría continuar una subida
    *  que la suya corta. */
   private readonly trails = new WeakMap<NoteIndexEntry, ReadonlyMap<string, FolderRowFact>>();
+  /** Las únicas notas que alcanza la conexión (`onlyNoteIds`, D32); `undefined`, todas. */
+  private readonly onlyNoteIds: ReadonlySet<string> | undefined;
   /** Ids de las notas vivas bloqueadas que leyó `ensureLockedNotes` (`undefined` si no se
    *  llamó): los candidatos de `hasHiddenLockedNote` sin la biblioteca entera. */
   private lockedCandidates: readonly string[] | undefined;
@@ -114,6 +116,7 @@ export class PrivacyFilter implements LiveFolders {
     private readonly source?: PrivacySource
   ) {
     this.privateTags = new Set(config.privateTags);
+    this.onlyNoteIds = config.onlyNoteIds && new Set(config.onlyNoteIds);
     this.privateFolderPaths = config.privateFolders;
     this.privatePathKeys = new Set(config.privateFolders.map((segments) => privacyPathKey(segments)));
     let unresolved = false;
@@ -238,8 +241,14 @@ export class PrivacyFilter implements LiveFolders {
     return this.privateTags.size > 0;
   }
 
+  /** `true` si la nota no debe salir por NINGUNA herramienta: privada, o fuera de las que alcanza
+   *  la conexión (D32). Las dos cosas responden igual que una que no existe. */
+  isHiddenNote(id: string): boolean {
+    return (this.onlyNoteIds !== undefined && !this.onlyNoteIds.has(id)) || this.isPrivateNote(id);
+  }
+
   /**
-   * `true` si la nota no debe salir por NINGUNA herramienta: en una carpeta privada (o
+   * `true` si la nota es privada, la alcance o no la conexión: en una carpeta privada (o
    * subcarpeta, también una a la que la ruta resolvió antes, A3), con una etiqueta privada
    * (o descendiente), bloqueada con etiquetas privadas configuradas (A1: una nota bloqueada
    * no deriva etiquetas y el MCP no puede leer su cuerpo para saber si llevaba una), con su
@@ -247,7 +256,7 @@ export class PrivacyFilter implements LiveFolders {
    * la regla de la papelera, `climbFolder`), o desconocida para el índice (cerrado ante la
    * duda).
    */
-  isHiddenNote(id: string): boolean {
+  isPrivateNote(id: string): boolean {
     const entry = this.library.get(id);
     if (!entry) return true;
     if (entry.locked && this.privateTags.size > 0) return true;
@@ -321,19 +330,19 @@ export class PrivacyFilter implements LiveFolders {
     return this;
   }
 
-  /** ¿Hay alguna nota viva BLOQUEADA y oculta? Para la variante de A1 de los ficheros
+  /** ¿Hay alguna nota viva BLOQUEADA y privada? Para la variante de A1 de los ficheros
    *  sueltos (`FileFilter`): lo que incrustaba por nombre va cifrado.
    *
    *  Con la biblioteca entera (`ensureAll`, `fromSnapshot`) recorre sus bloqueadas. Si no,
    *  juzga los candidatos que leyó `ensureLockedNotes` con las mismas reglas
-   *  (`isHiddenNote`: carpetas privadas, también recordadas, lápidas y etiquetas privadas de
+   *  (`isPrivateNote`: carpetas privadas, también recordadas, lápidas y etiquetas privadas de
    *  la configuración); equivalencia en `test/privacy/lazy-file-filter.test.ts`. Sin ninguna
    *  de las dos responde `true` (falla cerrando: se ocultan los ficheros que se pueden
    *  incrustar por nombre) y deja rastro. */
   hasHiddenLockedNote(): boolean {
     if (this.library.isFull()) {
       for (const [id, entry] of this.library.entries()) {
-        if (entry.locked && this.isHiddenNote(id)) return true;
+        if (entry.locked && this.isPrivateNote(id)) return true;
       }
       return false;
     }
@@ -347,7 +356,7 @@ export class PrivacyFilter implements LiveFolders {
       const entry = this.library.get(id);
       // Desaparecida entre las dos lecturas de `ensureLockedNotes`: cerrado ante la duda.
       if (entry === undefined) return true;
-      return entry.locked && this.isHiddenNote(id);
+      return entry.locked && this.isPrivateNote(id);
     });
   }
 

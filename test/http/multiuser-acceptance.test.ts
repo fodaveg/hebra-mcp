@@ -18,8 +18,9 @@ import { httpConfigFor } from '../../src/http/config';
 import { startServeHttp, type ServeHttpHandle, type StartServeHttpOptions } from '../../src/http/serve-http';
 import { loadOAuthHttpAuth, DCR_CLIENT_ID } from '../../src/oauth';
 import type { ActiveGrant } from '../../src/oauth/backchannel';
-import { limitedScope } from '../../src/oauth/connection-scope';
+import { limitedScope, noteScope } from '../../src/oauth/connection-scope';
 import { GrantSecrets } from '../../src/oauth/grants';
+import { TOKEN_EXCHANGE_GRANT } from '../../src/oauth/note-exchange';
 import type { LimitedReach } from '../../src/server/access/reach';
 import { TokenStore, type IssuedTokens } from '../../src/oauth/token-store';
 import { MemorySecretStore, openFileSecretStore, writePairedSecrets } from '../../src/secrets';
@@ -678,6 +679,42 @@ describe('conexiones limitadas por contexto', () => {
     expect(denied.text).not.toContain(markOf('abierto'));
     expect((await callWith(client, 'hebra_list_spaces')).value.spaces)
       .toEqual([expect.objectContaining({ spaceId: SPACES.abierto.spaceId, granted: false })]);
+  });
+
+  /** Un cliente con una credencial de notas (D32) pedida a `/token` con la conexión limitada `source`. */
+  async function connectToNotes(source: IssuedTokens, noteIds: string[]): Promise<Client> {
+    const origin = `http://127.0.0.1:${handle!.port}`;
+    const response = await fetch(`${origin}/token`, { method: 'POST', body: new URLSearchParams({
+      grant_type: TOKEN_EXCHANGE_GRANT, client_id: DCR_CLIENT_ID, subject_token: source.accessToken,
+      subject_token_type: 'urn:ietf:params:oauth:token-type:access_token', scope: noteScope(noteIds) }) });
+    const client = await connectHttpClient(origin, (await response.json() as { access_token: string }).access_token);
+    onTestFinished(() => client.close());
+    return client;
+  }
+
+  it('credencial de notas de una organización: su nota en el espacio abierto, y nada más de ninguna parte', async () => {
+    const other = 'eeeeeeee-eeee-4eee-8eee-000000000002';
+    await postSpaceNote(SPACES.abierto, other, '# MARCA_OTRA_NOTA');
+    const space = SPACES.abierto.spaceId;
+    const client = await connectToNotes(limitedTokens.david.organization, [NOTE, personalNote]);
+    expect((await callWith(client, 'hebra_read_note', { id: NOTE, space })).value.body).toContain(markOf('abierto'));
+    // La conexión de la que sale sí lee la otra: ha llegado, y la rechaza el límite.
+    expect((await callWith(limited.david.organization, 'hebra_read_note', { id: other, space })).value.body).toContain('MARCA_OTRA_NOTA');
+    expect(await callWith(client, 'hebra_read_note', { id: other, space }))
+      .toEqual(await callWith(client, 'hebra_read_note', { id: 'ffffffff-ffff-4fff-8fff-ffffffffffff', space }));
+    const listed = await callWith(client, 'hebra_list_notes', { space });
+    expect(listed.value.notes.map((note: Value) => note.id)).toEqual([NOTE]);
+    // Nombrar una nota no abre lo que la conexión no alcanza: ni otro espacio, ni lo personal.
+    expect(await callWith(client, 'hebra_read_note', { id: NOTE, space: SPACES.restringido.spaceId })).toMatchObject(DENIED);
+    expect(await callWith(client, 'hebra_read_note', { id: personalNote })).toMatchObject(DENIED);
+    expect((await callWith(client, 'hebra_list_spaces')).value.spaces.map((one: Value) => one.spaceId)).toEqual([space]);
+  });
+
+  it('credencial de notas personal: su nota, y ningún espacio', async () => {
+    const client = await connectToNotes(limitedTokens.david.personal, [personalNote, NOTE]);
+    expect((await callWith(client, 'hebra_read_note', { id: personalNote })).value.body).toContain(PERSONAL_MARK);
+    expect((await callWith(client, 'hebra_list_notes', { limit: 100 })).value.notes.map((note: Value) => note.id)).toEqual([personalNote]);
+    expect(await callWith(client, 'hebra_read_note', { id: NOTE, space: SPACES.abierto.spaceId })).toMatchObject(DENIED);
   });
 
   it('un relé que no dice la visibilidad, o sin directorio, no deja leer ningún espacio; lo demás sigue', async () => {

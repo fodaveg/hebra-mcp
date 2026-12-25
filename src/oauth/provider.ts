@@ -22,17 +22,21 @@ import { PairingRevocation } from '../status/pairing-revocation';
 import { BackchannelError, LumbreBackchannel, type ActiveGrant, type Binding, type Grant, sameBinding } from './backchannel';
 import { rateKey } from './backchannel-logout';
 import { ClaudeClientsStore, isAllowedRedirectUri, requiresLimitedConnection } from './clients';
-import { LIMITED_REQUEST_SCOPE, OAUTH_SCOPE, reachOfScope, requestsLimitedScope } from './connection-scope';
+import { LIMITED_REQUEST_SCOPE, noteScope, OAUTH_SCOPE, reachOfScope, requestsLimitedScope } from './connection-scope';
 import { sendTooManyRequests } from './failure-limit';
 import { GrantSecrets } from './grants';
 import { consentChoices, type ConsentChoice, type OrganizationsOf } from './limited-consent';
 import type { LoginProvider } from './login-config';
+import { NoteCredentials, type NoteCredential } from './note-credentials';
+import { TOKEN_EXCHANGE_GRANT } from './note-exchange';
 import { RevocationFile } from './owner';
 import { sendAgentRevokedPage, sendConsentExpiredPage, sendConsentPage, sendDeniedPage, sendFamilyRateLimitedPage,
   sendLibraryNotConnectedPage, sendLimitedConsentPage, sendPairingRevokedPage, sendUnavailablePage } from './pages';
 import { SumegoError, type SumegoOidc } from './sumego';
 import type { RefreshSealer } from './sumego-refresh';
-import { familyRateKey, FamilyRateLimitedError, logoutMatches, TokenStore, type FamilyIdentity, type IssuedTokens, type LogoutSelector, type SumegoRefreshState } from './token-store';
+import { familyRateKey, FamilyRateLimitedError, logoutMatches, sha256, TokenStore, type FamilyIdentity, type IssuedTokens, type LogoutSelector,
+  type SumegoRefreshState, type VerifiedAccess } from './token-store';
+import { UUID } from './uuid';
 
 const FAMILY_RATE_MESSAGE = 'Demasiadas conexiones nuevas en la última hora.';
 const PENDING_TTL_MS = 10 * 60_000;
@@ -57,7 +61,6 @@ export const INTROSPECTION_CACHE_MS = 30_000;
 export const MAX_INTROSPECTIONS = 4096;
 const CHALLENGE = /^[A-Za-z0-9_-]{43}$/;
 const VERIFIER = /^[A-Za-z0-9._~-]{43,128}$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 /** Cookie del login con Sumego: ata el navegador que empezó `/authorize` al callback y al consentimiento. */
 export const LOGIN_COOKIE = '__Host-hebra_mcp_login';
 const LOGIN_COOKIE_MAX_AGE_S = 600;
@@ -185,7 +188,6 @@ function pastLogin(pending: PendingAuthorization): boolean {
     (login !== undefined && (login.phase !== 'login' || login.remotePairingId !== undefined));
 }
 
-function sha256(value: string): string { return createHash('sha256').update(value).digest('hex'); }
 function s256(value: string): string { return createHash('sha256').update(value, 'ascii').digest('base64url'); }
 /**
  * Motivo cerrado de un fallo para el log: clase y `kind`/`code`/`reason` de los errores propios
@@ -236,6 +238,8 @@ export interface HebraOAuthProviderOptions {
   resource: string;
   revocations: RevocationFile;
   tokens: TokenStore;
+  /** Las credenciales de notas (D32); `/token` emite en el mismo almacén (`./note-exchange.ts`). */
+  noteCredentials?: NoteCredentials;
   grants: GrantSecrets;
   secrets: SecretStore;
   backchannel: LumbreBackchannel;
@@ -268,7 +272,10 @@ export interface RemotePairingOAuthHooks {
   };
 }
 
-export interface AccountAuthInfo extends AuthInfo { account: AuthorizedAccount; reach: ConnectionReach }
+export interface AccountAuthInfo extends AuthInfo { account: AuthorizedAccount; familyId: string; reach: ConnectionReach }
+
+/** Un access vigente, con lo que alcanza. */
+type ReachingAccess = VerifiedAccess & { reach: ConnectionReach };
 
 export class HebraOAuthProvider implements OAuthServerProvider {
   readonly skipLocalPkceValidation = true;
@@ -276,6 +283,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
   private readonly resource: string;
   private readonly revocations: RevocationFile;
   private readonly tokens: TokenStore;
+  private readonly noteCredentials: NoteCredentials;
   private readonly grants: GrantSecrets;
   private readonly secrets: SecretStore;
   private readonly backchannel: LumbreBackchannel;
@@ -324,6 +332,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     this.backchannel = options.backchannel;
     this.clients = options.clients ?? new ClaudeClientsStore({ now: options.now });
     this.now = options.now ?? Date.now;
+    this.noteCredentials = options.noteCredentials ?? new NoteCredentials(this.now);
     this.loginProvider = options.loginProvider ?? 'lumbre';
     this.sumego = options.sumego ?? null;
     this.sealer = options.sealer ?? null;
@@ -360,7 +369,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     this.organizationsOf = organizationsOf;
   }
 
-  private sameResource(resource: URL | string | undefined): boolean {
+  sameResource(resource: URL | string | undefined): boolean {
     if (resource === undefined) return true;
     try { return new URL(String(resource)).href === new URL(this.resource).href; } catch { return false; }
   }
@@ -1393,7 +1402,7 @@ export class HebraOAuthProvider implements OAuthServerProvider {
   }
 
   /**
-   * `/token` con un refresh vigente o un código vigente (D22, SPEC.md §12.10). Sin escribir ni
+   * `/token` con un refresh, un código o un `subject_token` vigentes (D22, SPEC.md §12.10). Sin escribir ni
    * llamar a nadie: solo memoria, para que el freno por dirección deje pasar lo correcto.
    */
   async presentsLiveCredential(req: Request): Promise<boolean> {
@@ -1405,6 +1414,9 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     if (body.grant_type === 'authorization_code' && typeof body.code === 'string') {
       const entry = this.codes.get(sha256(body.code));
       return entry !== undefined && entry.expiresAt > this.now();
+    }
+    if (body.grant_type === TOKEN_EXCHANGE_GRANT && typeof body.subject_token === 'string') {
+      return this.tokens.verifyAccess(body.subject_token, await this.revokedBefore()) !== null;
     }
     return false;
   }
@@ -1496,10 +1508,27 @@ export class HebraOAuthProvider implements OAuthServerProvider {
     });
   }
 
+  /** Lo que concede un access: el de una familia, o una credencial de notas que sale de ella (D32). */
+  private resolveAccess(token: string, revokedBefore: number): ReachingAccess | null {
+    const notes = this.noteCredentials.verify(token);
+    if (notes) return this.notesAccess(notes, revokedBefore);
+    const own = this.tokens.verifyAccess(token, revokedBefore);
+    const reach = own && reachOfScope(own.scope);
+    return own && reach && { ...own, reach };
+  }
+
+  /** Una credencial de notas vale mientras viva su familia, y nunca alcanza más que ella. */
+  private notesAccess({ familyId, noteIds, expiresAt }: NoteCredential, revokedBefore: number): ReachingAccess | null {
+    const source = this.tokens.liveConnection(familyId, revokedBefore);
+    const within = source && reachOfScope(source.scope);
+    if (!source || !within || within.kind === 'full') return null;
+    return { ...source, scope: noteScope(noteIds), expiresAt: Math.floor(expiresAt / 1000),
+      reach: { kind: 'notes', within, noteIds } };
+  }
+
   async verifyAccessToken(token: string): Promise<AccountAuthInfo> {
-    const verified = this.tokens.verifyAccess(token, await this.revokedBefore());
-    const reach = verified && reachOfScope(verified.scope);
-    if (!verified || !reach) throw new InvalidTokenError('Token no válido.');
+    const verified = this.resolveAccess(token, await this.revokedBefore());
+    if (!verified) throw new InvalidTokenError('Token no válido.');
     let account: AuthorizedAccount;
     try {
       const active = await this.active(verified.familyId, verified.grant, verified.identity, true);
@@ -1511,10 +1540,14 @@ export class HebraOAuthProvider implements OAuthServerProvider {
       throw new BackchannelError('unavailable');
     }
     return { token, clientId: verified.clientId, scopes: verified.scope.split(' '), expiresAt: verified.expiresAt,
-      resource: new URL(verified.resource), account, reach };
+      resource: new URL(verified.resource), account, familyId: verified.familyId, reach: verified.reach };
   }
 
   async revokeToken(client: OAuthClientInformationFull, request: OAuthTokenRevocationRequest): Promise<void> {
+    if (this.noteCredentials.revoke(request.token, client.client_id)) {
+      logEvent({ event: 'oauth.revoke', result: 'notes' });
+      return;
+    }
     const before = await this.revokedBefore();
     const access = this.tokens.verifyAccess(request.token, before);
     const family = this.tokens.lookupRefresh(request.token, client.client_id, before) ??

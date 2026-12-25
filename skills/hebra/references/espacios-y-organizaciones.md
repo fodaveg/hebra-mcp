@@ -15,6 +15,8 @@ biblioteca personal de otro miembro.
 Si la conexión no ofrece herramientas para escribir, es una limitada: solo lee la biblioteca personal
 (sin `space`) o solo los espacios de una organización (con `space` siempre). Lo dicen sus
 instrucciones. Fuera de eso responde `space_access_denied`: no busques otro camino para leerlo.
+Si además sus instrucciones dicen que solo alcanza unas notas, cualquier otra responde `not_found`,
+exista o no: no concluyas que no existe; di que no está entre las que puedes leer.
 
 ## Espacios
 

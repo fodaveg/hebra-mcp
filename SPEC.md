@@ -66,6 +66,7 @@ El conector remoto (D6) añade su propia aceptación en §12.7.
 | D29 | **Carpetas a la papelera y de vuelta** (28 nov 2026, encargo de la sesión principal, tarea de Lumbre a6b4854a; caso real: cinco carpetas vacías «zz borrar …» de un espacio compartido). **Amplía D9**, que dejaba fuera borrar carpetas: 1) **`hebra_trash_folder`** manda a la papelera una carpeta visible (`folderTrash` del motor, el mismo camino que «Enviar a la papelera…» de la app, también en un espacio): ella, sus subcarpetas y lo que tienen vivo (notas y ficheros sueltos), con una sola marca de tiempo. Una carpeta con contenido se manda con él, como en la app, también lo que el MCP no ve, que sigue oculto en la papelera (lo juzga el filtro de la papelera); **`hebra_restore_folder`** la saca (`folderRestore`), con sus subcarpetas del mismo borrado, lo que entró con ellas y las antecesoras que también estuvieran en la papelera. 2) Privacidad, la de D9 y D19: oculta, inexistente, lápida o una de la papelera que no se ve, `not_found`; la raíz, `invalid_input`; una carpeta en una ruta privada configurada o con una por debajo, `folder_unavailable`, decidido desde la configuración (lo que tenga dentro no decide ningún error). 3) Idempotentes: lo que ya está como se pide no escribe (`changed: false`, `restored: false`). 4) **Purgar sigue fuera** (`folderPurge`, `folderUndoTrash`, `folderTrashEmpty`, `test/store/surface.node.test.ts`); `notAllowed` cambia `folder_delete` por `folder_purge`. Op propia de `writer.sock` (`organizeFolder`): un escritor anterior responde `writer_outdated` sin escribir. | La app ya manda carpetas a la papelera de forma reversible; sin esto, vaciar un espacio de carpetas sobrantes exigía abrir la app. |
 | D30 | **Validación de datos por rango A1 en `hebra_edit_sheet`** (28 nov 2026, encargo de la sesión principal, tarea de Lumbre a6b4854a). `putRule` con `kind: "validation"` pide el cuerpo de la app con los rangos por ids internos de fila y columna, que el MCP no entrega. Dos comandos del MCP (no del contrato de la app) lo cierran: **`setValidation`** `{sheet, range, list \| source, allowBlank?, showList?, expect?}` pone una lista desplegable (`list`: valores literales sin comas; `source`: un rango de la misma hoja) y **`clearValidation`** `{sheet, range, expect?}` quita entera cada validación que toque el rango. El servidor traduce el rango A1 a ids en la fase 2, sobre el libro que comprueban las garantías, y guarda lo que guarda el panel de validación de la app (`planPutValidation`, `planDeleteValidation` de `vendor/hebra`, con sus valores por defecto: aviso que detiene la escritura en la app). Misma garantía que los comandos por dirección: `expectedRevision`, o `expect` en el comando y `expectedLayout`; su `expect` se comprueba con `compileBatch` y entra en las guardas de la fase 3. Un rango con exactamente esa validación la sustituye (mismo id); uno que toca otra distinta es `batch_invalid`. Cada uno va en su tramo y no puede ir detrás de un `insertAxis` o `deleteAxis` de su hoja en el mismo lote. No hizo falta tocar la app: la traducción usa los ejes del modelo (`rows.idAt`, `cols.idAt`). | Sin esto, una lista desplegable desde un LLM exigía inventar ids internos. |
 | D31 | **Conexión de solo lectura limitada a lo personal o a una organización** (24 dic 2026, tarea FRA-216 de Fragua, «Empezar una tarea desde Fragua»). El cliente pide el scope `hebra:read`; la persona elige en el consentimiento su biblioteca personal o una organización, y eso queda en el scope de la familia. El servidor lo comprueba en cada llamada. Contrato en §12.11. Las conexiones `hebra:mcp` no cambian. | Una IA que trabaja en un proyecto escribe en sitios que ven otras personas: no puede tener a mano notas que esas personas no pueden ver. |
+| D32 | **Credencial de notas** (25 dic 2026, tarea FRA-317 de Fragua; David aprobó que la IA de una tarea solo lea las notas enlazadas en ella). Con una conexión limitada (D31), quien la tiene cambia su access en `/token` (RFC 8693) por una credencial de solo lectura que alcanza una lista de notas suyas, caduca a los 15 min y muere con la conexión. Fuera de la lista, una nota responde como si no existiera. Contrato en §12.12. Las conexiones que ya hay no cambian. | La conexión limitada lee todas las notas de su contexto; una tarea necesita unas pocas. |
 
 **Alcance de D16 en este cierre (sondas codex5/codex6):** la puerta compara también la
 ruta exacta que devuelve una escritura de carpeta; moverla antes de la transacción final
@@ -3366,6 +3367,54 @@ abre su `space`:
 
 **Volver atrás.** Una versión anterior a D31 solo deja pasar `hebra:mcp`: una familia limitada recibe
 401, nunca acceso entero. Orden de publicación en `deploy/README-deploy.md`.
+
+### 12.12 Credencial de notas (D32, 25 dic 2026)
+
+Un access más estrecho que sale de una conexión limitada (§12.11) y solo alcanza las notas que se le
+dicen. La pide quien tiene la conexión, por ejemplo un lanzador, para dársela a quien solo necesita
+esas notas.
+
+**Pedirla.** `POST /token` con un intercambio de RFC 8693, todo en el cuerpo del formulario:
+
+| Campo | Valor |
+|---|---|
+| `grant_type` | `urn:ietf:params:oauth:grant-type:token-exchange` |
+| `client_id` | el de la conexión |
+| `subject_token` | su access vigente |
+| `subject_token_type` | `urn:ietf:params:oauth:token-type:access_token` |
+| `scope` | de 1 a 100 `hebra:read:note:<uuid en minúsculas>`, separados por espacios |
+| `resource` | opcional; el de este servidor |
+
+Responde `access_token` (`hmcp_nt_…`), `issued_token_type`, `token_type`, `expires_in` (900) y `scope`,
+con las notas concedidas sin repetir. No hay refresh: para seguir, se pide otra.
+
+- `invalid_request`: el `subject_token` no vale (caducado, revocado, de otro cliente, un refresh, una
+  conexión `hebra:mcp` u otra credencial de notas; no dice cuál) o hay un campo que no se atiende.
+  `invalid_scope`: algo que no es una nota, ninguna o más de 100. `invalid_target`: otro `resource`.
+  503 si Lumbre no responde. No comprueba que las notas existan: sería una forma de preguntarlo.
+
+**Qué alcanza.** Lo que alcanza su conexión, y de ahí solo esas notas. Las reglas de `space`, las
+condiciones de los espacios y los privados siguen valiendo; nombrar una nota no abre nada más.
+
+- El límite va en la configuración de privados de la llamada (`onlyNoteIds`, `notes-access.ts`), que es
+  por donde ya pasan todas las herramientas y la puerta final (§6.3): una nota de fuera es una nota
+  oculta. Leerla da el mismo `not_found` que una inexistente, y no sale al buscar, en `hebra_grep`, al
+  listar, como enlace o retroenlace ni en un recuento.
+- Acotadas: `hebra_read_note`, `hebra_note_outline`, `hebra_search`, `hebra_grep`, `hebra_list_notes`,
+  `hebra_links`, `hebra_list_versions`, `hebra_read_version`, `hebra_list_attachments` y
+  `hebra_read_attachment`; en una organización, también `hebra_list_spaces`, que nombra espacios y no
+  notas.
+- Rechazadas: todas las demás. Las etiquetas, propiedades y carpetas salen de consultas sobre la
+  biblioteca entera; los ficheros sueltos y sus hojas no son de una nota. La clasificación está en
+  `src/server/access/note-tools.ts`: lo que no está ahí se rechaza y hace fallar un test.
+- Un adjunto de una nota de la lista se lee aunque otra nota de fuera use los mismos bytes: rechazarlo
+  diría que esa otra existe. Si la otra es privada, sigue sin leerse, como siempre.
+- El texto de una nota de la lista sale tal cual, con los títulos de otras notas que nombre.
+
+**Cómo muere.** A los 15 min; al acabar su conexión por lo que sea (revocada, caducada, logout, cuenta
+retirada u `oauth-revoke-all`); o antes, con `/revoke` y el mismo `client_id`, que retira esa y no toca
+la conexión. Se guarda solo su SHA-256 y solo en memoria: reiniciar el servidor las retira todas.
+Hasta 32 vivas por conexión; pedir otra retira la más antigua.
 
 ## 13. Ficheros de trabajo con vuelta (D12, 10 oct 2026)
 

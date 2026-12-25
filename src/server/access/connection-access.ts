@@ -1,11 +1,12 @@
 /**
- * Lo que decide el alcance de una conexión en cada llamada (D31, SPEC.md §12.11): qué
+ * Lo que decide el alcance de una conexión en cada llamada (D31 y D32, SPEC.md §12.11 y §12.12): qué
  * herramientas existen para ella, qué contexto ven y qué biblioteca abre su `space`. Lo aplica el
  * registro (`../register-tools.ts`), así que vale igual para un cliente que respeta las
  * `instructions` y para uno que no.
  */
 import type { ServerContext } from '../context';
 import { fullAccess } from './full-access';
+import { notesAccess } from './notes-access';
 import { organizationAccess } from './organization-access';
 import { personalAccess } from './personal-access';
 import type { ConnectionReach } from './reach';
@@ -28,7 +29,12 @@ const ACCESS_BY_REACH: {
     ctx: ServerContext,
     reach: Extract<ConnectionReach, { kind: Kind }>
   ) => ConnectionAccess;
-} = { full: fullAccess, personal: personalAccess, organization: organizationAccess };
+} = {
+  full: fullAccess,
+  personal: personalAccess,
+  organization: organizationAccess,
+  notes: (ctx, { within, noteIds }) => notesAccess(connectionAccess(ctx, within), noteIds)
+};
 
 export function connectionAccess<Kind extends ConnectionReach['kind']>(
   ctx: ServerContext,

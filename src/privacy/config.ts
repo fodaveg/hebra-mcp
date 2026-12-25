@@ -23,6 +23,11 @@ export interface PrivacyConfig {
    * `hebra_replace_in_notes` (`privacyFingerprint`), que solo mira las dos listas de arriba.
    */
   knownPrivateFolderIds?: string[];
+  /**
+   * Tampoco sale de `config.json`: las únicas notas que existen para esta llamada, si la conexión
+   * lleva una credencial de notas (D32, SPEC.md §12.12). Ausente, todas.
+   */
+  onlyNoteIds?: readonly string[];
 }
 
 const EMPTY_CONFIG: PrivacyConfig = { privateFolders: [], privateTags: [] };
@@ -40,8 +45,9 @@ function parseFolderPath(raw: string): string[] {
 }
 
 /**
- * ¿Hay algo privado configurado? Carpetas, etiquetas o la memoria de carpetas privadas
- * (`knownPrivateFolderIds`, que solo existe con alguna ruta configurada). Sin nada, ninguna
+ * ¿Hay algo que ocultar? Carpetas, etiquetas, la memoria de carpetas privadas
+ * (`knownPrivateFolderIds`, que solo existe con alguna ruta configurada) o el límite de una
+ * credencial de notas (`onlyNoteIds`). Sin nada, ninguna
  * nota, carpeta ni fichero se oculta, y la búsqueda puede usar las ramas de ficheros
  * incrustados del motor (`PortSearchOptions.embedded`, SPEC.md §6.3, M6).
  */
@@ -49,7 +55,8 @@ export function hasPrivates(config: PrivacyConfig): boolean {
   return (
     config.privateFolders.length > 0 ||
     config.privateTags.length > 0 ||
-    (config.knownPrivateFolderIds?.length ?? 0) > 0
+    (config.knownPrivateFolderIds?.length ?? 0) > 0 ||
+    config.onlyNoteIds !== undefined
   );
 }
 

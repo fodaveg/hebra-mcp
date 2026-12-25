@@ -125,9 +125,12 @@ export class FileFilter {
    *  fichero por la regla (b). Cerrado ante la duda: una nota que el filtro de su estado
    *  no conoce cuenta como oculta. Con un `live` perezoso, quien pasa refs que no salen de
    *  `FilesIndex.refs` (las de `notesLinkingBlobs`) carga antes sus notas vivas con
-   *  `live.ensure`. */
+   *  `live.ensure`.
+   *
+   *  Cuenta que sea privada, no que esté fuera de una credencial de notas (D32): los bytes de un
+   *  adjunto son también de la nota enlazada, y rechazarlos diría que hay otra que los usa. */
   isHiddenReference(ref: { noteId: string; noteTrashed: boolean }): boolean {
-    return ref.noteTrashed ? !this.trash.isVisible(ref.noteId) : this.live.isHiddenNote(ref.noteId);
+    return ref.noteTrashed ? !this.trash.isVisible(ref.noteId) : this.live.isPrivateNote(ref.noteId);
   }
 
   /**

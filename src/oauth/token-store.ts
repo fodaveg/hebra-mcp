@@ -118,15 +118,19 @@ export interface IssuedTokens {
   scope: string;
 }
 
-export interface VerifiedAccess {
+/** Lo que concede una familia viva, sin sus tokens. */
+export interface FamilyConnection {
   clientId: string;
   scope: string;
   resource: string;
-  /** Segundos desde epoch. */
-  expiresAt: number;
   familyId: string;
   grant: ActiveGrant;
   identity: FamilyIdentity | null;
+}
+
+export interface VerifiedAccess extends FamilyConnection {
+  /** Segundos desde epoch. */
+  expiresAt: number;
 }
 
 export interface FamilyAccountSelector extends Binding {
@@ -157,7 +161,8 @@ export function familyRateKey(identity: FamilyIdentity | null | undefined, accou
   return identity ? `sub:${identity.sub}` : `account:${accountId}`;
 }
 
-function sha256(value: string): string {
+/** Huella con la que se guarda un token: nunca el token. */
+export function sha256(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
 }
 
@@ -530,11 +535,20 @@ export class TokenStore {
     if (!family || !this.alive(family, revokedBefore, now)) return null;
     const entry = family.access.find((candidate) => candidate.hash === hash);
     if (!entry || entry.expiresAt <= now) return null;
+    return { ...this.connectionOf(family), expiresAt: Math.floor(entry.expiresAt / 1000) };
+  }
+
+  /** La conexión de una familia, si sigue viva: lo que sostiene a una credencial derivada de ella. */
+  liveConnection(familyId: string, revokedBefore: number): FamilyConnection | null {
+    const family = this.lookups().byId.get(familyId);
+    return family && this.alive(family, revokedBefore, this.now()) ? this.connectionOf(family) : null;
+  }
+
+  private connectionOf(family: Family): FamilyConnection {
     return {
       clientId: family.clientId,
       scope: family.scope,
       resource: family.resource,
-      expiresAt: Math.floor(entry.expiresAt / 1000),
       familyId: family.id,
       grant: family.grant,
       identity: family.sub === null ? null : { sub: family.sub, sid: family.sid }

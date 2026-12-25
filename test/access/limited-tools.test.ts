@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { ListPromptsResultSchema, ListResourcesResultSchema } from '@modelcontextprotocol/sdk/types.js';
-import type { ConnectionReach } from '../../src/server/access/reach';
+import type { ConnectionReach, LimitedReach } from '../../src/server/access/reach';
 import { buildMcpServer } from '../../src/server/build-server';
 import { SERVER_INSTRUCTIONS } from '../../src/server/capabilities';
 import { buildTestContext, type TestContext } from '../fixtures/test-context';
@@ -20,7 +20,13 @@ const LIBRARY_READS = [
   'hebra_note_outline', 'hebra_query_properties', 'hebra_read_attachment', 'hebra_read_file',
   'hebra_read_note', 'hebra_read_sheet', 'hebra_read_version', 'hebra_render_sheet', 'hebra_search'
 ];
-const ORGANIZATION: ConnectionReach = { kind: 'organization', orgId: 'a'.repeat(64) };
+/** Las que además se pueden acotar a unas notas (D32). */
+const NOTE_READS = [
+  'hebra_grep', 'hebra_links', 'hebra_list_attachments', 'hebra_list_notes', 'hebra_list_versions',
+  'hebra_note_outline', 'hebra_read_attachment', 'hebra_read_note', 'hebra_read_version', 'hebra_search'
+];
+const ORGANIZATION: LimitedReach = { kind: 'organization', orgId: 'a'.repeat(64) };
+const notesOf = (within: LimitedReach): ConnectionReach => ({ kind: 'notes', within, noteIds: [] });
 
 let context: TestContext;
 let clients: Client[];
@@ -57,7 +63,9 @@ describe('herramientas por alcance', () => {
 
   it.each<[string, ConnectionReach, string[]]>([
     ['personal', { kind: 'personal' }, LIBRARY_READS],
-    ['de organización', ORGANIZATION, [...LIBRARY_READS, 'hebra_list_spaces']]
+    ['de organización', ORGANIZATION, [...LIBRARY_READS, 'hebra_list_spaces']],
+    ['de notas, en lo personal', notesOf({ kind: 'personal' }), NOTE_READS],
+    ['de notas, en una organización', notesOf(ORGANIZATION), [...NOTE_READS, 'hebra_list_spaces']]
   ])('la conexión %s solo anuncia su lista de lecturas', async (_, reach, expected) => {
     const client = await connect(reach);
     const tools = await toolsOf(client);
@@ -76,7 +84,8 @@ describe('herramientas por alcance', () => {
     }
   });
 
-  it.each<[string, ConnectionReach]>([['personal', { kind: 'personal' }], ['de organización', ORGANIZATION]])(
+  it.each<[string, ConnectionReach]>([['personal', { kind: 'personal' }], ['de organización', ORGANIZATION],
+    ['de notas', notesOf({ kind: 'personal' })]])(
     'la conexión %s no puede llamar a lo que no anuncia, aunque sepa su nombre', async (_, reach) => {
       const client = await connect(reach);
       const offered = new Set((await toolsOf(client)).map(({ name }) => name));
