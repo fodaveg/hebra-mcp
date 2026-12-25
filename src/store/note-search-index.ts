@@ -19,6 +19,7 @@ import {
   type SearchPage,
   type SqliteConn
 } from '../hebra';
+import { yieldToEventLoop } from './event-loop';
 import { SerialQueue } from './serial-queue';
 import { openNodeSqliteConn } from './sqlite-conn-node';
 import type { SearchableNotes } from './types';
@@ -143,7 +144,7 @@ class NoteSearchIndex {
       const copy = await read((db) => readNote(db, id));
       this.remove(id);
       if (copy) this.add(id, copy);
-      await new Promise((resolve) => setImmediate(resolve));
+      await yieldToEventLoop();
     }
   }
 

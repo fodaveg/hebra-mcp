@@ -32,6 +32,7 @@ import {
   type SqliteConn
 } from '../hebra';
 import { FolderIndex } from '../privacy/folder-index';
+import { yieldToEventLoop } from './event-loop';
 import { readFoldedTitleTargets } from './props-sql';
 
 type SearchHit = SearchPage['items'][number];
@@ -188,11 +189,6 @@ function* keptHits(
     if (yield* noteHasValues(reads, item.id, wanted, budget)) kept.push(item);
   }
   return kept;
-}
-
-/** Suelta el hilo: un `await` de la cola no llega, porque son microtareas y no deja correr a nadie. */
-function yieldToEventLoop(): Promise<void> {
-  return new Promise((resolve) => setImmediate(resolve));
 }
 
 /**

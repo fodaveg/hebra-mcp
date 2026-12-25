@@ -3428,7 +3428,7 @@ condiciones de los espacios y los privados siguen valiendo; nombrar una nota no 
 - `hebra_list_versions` y `hebra_read_version` no dicen quién editó: sin `editedBy` ni
   `namesResolved`, `purged` solo con `at`, y `authors: true` es `invalid_input`. Es lo mismo por lo que
   se rechaza `hebra_note_authors`.
-- Salvo con los adjuntos (abajo), ninguna consulta depende de lo de fuera: el tiempo diría si
+- Salvo con los adjuntos y las etiquetas privadas (abajo), ninguna consulta depende de lo de fuera: el tiempo diría si
   existe. Preguntar por una carpeta, una palabra, un título, una etiqueta, un enlace por id o una versión de fuera hace las
   mismas consultas que preguntar por algo inventado. Listar, los enlaces, los títulos y `hebra_grep`
   van desde la lista, por id; `hebra_grep` lee esas notas sin el prefiltro de trozos, que es de toda la
@@ -3438,7 +3438,8 @@ condiciones de los espacios y los privados siguen valiendo; nombrar una nota no 
 - `hebra_search` busca en un almacén de Hebra en memoria con las notas de la credencial y nada más
   (`src/store/note-search-index.ts`): mismo tokenizador y mismas reglas, porque es el mismo motor. Las
   privadas y las bloqueadas no entran, así que una bloqueada de la lista se lista pero no sale al
-  buscar, tampoco por su título.
+  buscar, tampoco por su título. Con `linksTo` hacia una de ellas tampoco sale nada; `hebra_links` sí
+  da sus retroenlaces.
   - Se crea con la primera búsqueda y en cada una se pone al día con las notas que hayan cambiado. Se
     cierra a los 60 s de la última, o antes con el almacén: tras retirarse o caducar la credencial, su
     texto no pasa de ahí en memoria. No se escribe en disco.
@@ -3461,6 +3462,8 @@ condiciones de los espacios y los privados siguen valiendo; nombrar una nota no 
   fuera y por otro inventado: se acierta entre el 46 y el 53 % por petición, lo mismo que al azar, y
   entre el 47 y el 58 % con la media de diez. Con la conexión entera, donde sí se ven, entre el 82 y el
   100 % por petición.
+- El nombre de una etiqueta configurada como privada: filtrar por ella responde vacío sin consultar, y
+  con unas diez peticiones el tiempo confirma que está en la configuración. No dice qué notas la llevan.
 - Los bytes compartidos: de cada adjunto de la nota se miran las notas y los ficheros que tienen esos
   mismos bytes, porque si alguno es privado no se lee. Hay que mirar los de fuera para saberlo, y la
   credencial no puede enlazar bytes que no estén ya en sus notas.
