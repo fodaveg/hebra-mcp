@@ -150,7 +150,7 @@ EDGE_CONFD=/srv/edge/conf.d       # conf.d del Caddy compartido
    ```bash
    ./deploy/publicar.sh                  # despliega el HEAD
    ./deploy/publicar.sh --anterior       # vuelve a la imagen anterior (sin gate ni build)
-   ./deploy/publicar.sh --version <sha>  # despliega la imagen de ese commit (ya en el registro)
+   ./deploy/publicar.sh --version <sha>  # despliega la imagen de ese commit (ya corrió, o se construyó aquí)
    ./deploy/publicar.sh --historial      # historial de despliegues del server
    ./deploy/publicar.sh --dry-run        # ensayo en seco: dice qué haría
    ```
@@ -158,7 +158,9 @@ EDGE_CONFD=/srv/edge/conf.d       # conf.d del Caddy compartido
    Sirve igual desde el Mac que desde Fedora. Hace falta `docker login
    git.dualhand.com` con un token de **escritura** en la máquina que publica y de
    **solo lectura** en el servidor (para el `docker pull`); el script no crea ni
-   pide credenciales. El host es el alias `SSH_HOST` (por defecto `lumbre-arm`) y
+   pide credenciales. También el clon de `dashboard_agents` en
+   `~/code/dashboard_agents`: su `scripts/huella-imagen.sh` dice qué huella es de
+   fiar (HOU-13), y sin él el deploy para y dice qué clonar. El host es el alias `SSH_HOST` (por defecto `lumbre-arm`) y
    el servicio vive en `REMOTE_DIR` (por defecto `/srv/hebra-mcp/deploy`, el
    `deploy/` del directorio del servicio: allí están `compose.yml` y el
    `deploy/.env` de siempre). Variables: `SSH_HOST`, `REMOTE_DIR`,
@@ -182,12 +184,15 @@ EDGE_CONFD=/srv/edge/conf.d       # conf.d del Caddy compartido
    1. Exige árbol limpio (`git status --porcelain` vacío, que incluye cambios
       dentro de los submódulos) y el HEAD contenido en `origin/main` tras un
       `git fetch`.
-   2. Pregunta al registro (`docker buildx imagetools inspect`) por
-      `git.dualhand.com/fodaveg/hebra-mcp:<sha completo>` para la arquitectura
-      del servidor (`linux/arm64`, por `ssh lumbre-arm uname -m`):
-      - **Ya está** → se reutiliza SIN gate ni build (no hace falta Node ni los
-        submódulos).
-      - **No está** → comprueba que `vendor/hebra` y `vendor/jdex-manager` están
+   2. Busca la huella conocida de la imagen de ese commit: la que ya corrió en el
+      servidor (`despliegues.log`) o la que esta máquina apuntó al construirla
+      (`<git-common-dir>/imagenes-construidas.tsv`). La etiqueta
+      `git.dualhand.com/fodaveg/hebra-mcp:<sha completo>` no decide nada: quien
+      controle el Forgejo la puede mover a otra imagen.
+      - **Se conoce, y está en el registro para la arquitectura del servidor**
+        (`linux/arm64`, por `ssh lumbre-arm uname -m`) → se reutiliza SIN gate ni
+        build (no hace falta Node ni los submódulos).
+      - **No se conoce, o ya no está** → comprueba que `vendor/hebra` y `vendor/jdex-manager` están
         inicializados y en los commits FIJADOS por el repo (si no:
         `git submodule update --init --recursive`), pasa el gate
         (`npm run check`: typecheck, `check:no-hebra-code`, tests y
@@ -195,7 +200,9 @@ EDGE_CONFD=/srv/edge/conf.d       # conf.d del Caddy compartido
         repo: sale de `src/` más los submódulos, y el motor JD queda dentro igual
         que el código de Hebra), construye con
         `docker buildx build --platform linux/arm64 -f deploy/Dockerfile --push`
-        y lee la huella de `--metadata-file`, que comprueba contra el registro.
+        y lee la huella de `--metadata-file`, que comprueba contra el Docker local
+        (en el Mac, buildx se la pregunta al registro) y contra el registro, y la
+        apunta. Si no es la construida aquí, para sin tocar el servidor.
         El `.dockerignore` deja pasar al contexto solo `package.json`,
         `package-lock.json` y `dist/`.
       - **Registro caído o sin credenciales** → para ANTES del gate.
@@ -231,7 +238,7 @@ EDGE_CONFD=/srv/edge/conf.d       # conf.d del Caddy compartido
 
    ```bash
    ./deploy/publicar.sh --anterior          # la imagen que corría antes de la actual
-   ./deploy/publicar.sh --version <sha>     # la de un commit concreto (en el registro)
+   ./deploy/publicar.sh --version <sha>     # la de un commit que ya corrió o que se construyó aquí
    ```
 
    Sin gate ni build, con el mismo candado, `up --wait` y línea de historial.

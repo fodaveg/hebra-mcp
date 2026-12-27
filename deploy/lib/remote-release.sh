@@ -533,7 +533,7 @@ release_history() {
 #   apply     <dir> <servicio> <variable> <ref> <sha> <acción>
 #   anterior  <dir> <servicio> <variable>
 #   estado    <dir> <servicio> <variable>
-#   historial <dir> <servicio>
+#   historial <dir> <servicio> [n]
 # Para apply y anterior: ignora HUP, PIPE e INT (si se corta el SSH, la parte
 # crítica termina igual), coge el candado ANTES de leer nada, comprueba que
 # compose acepta --wait-timeout, instala el compose.yml recibido dentro de la

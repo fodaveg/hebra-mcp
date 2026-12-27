@@ -39,6 +39,8 @@ const REMOTE_LIB = join(ROOT, 'deploy', 'lib', 'remote-release.sh');
 const SHA = '7f7656c521e373a0c9a0d9ab63ca98071bda1dfd';
 const DIGEST_A = `sha256:${'a'.repeat(64)}`;
 const DIGEST_B = `sha256:${'b'.repeat(64)}`;
+/** Lo que el registro contesta por la etiqueta: nunca lo construido ni lo desplegado (HOU-13). */
+const FOREIGN_DIGEST = `sha256:${'f'.repeat(64)}`;
 const REG = 'git.dualhand.com/fodaveg/hebra-mcp';
 const REF_A = `${REG}@${DIGEST_A}`;
 const REF_B = `${REG}@${DIGEST_B}`;
@@ -46,7 +48,12 @@ const VAR = 'HEBRA_MCP_IMAGE';
 const ARM64_JSON = '{"architecture":"arm64","os":"linux"}';
 const SECRETS = '/srv/hebra-mcp/deploy/.env';
 
-/** `docker` falso: apunta "$*" en $FAKE_LOG y responde según FAKE_*. */
+/**
+ * `docker` falso: apunta "$*" en $FAKE_LOG y responde según FAKE_*. El registro da
+ * FAKE_DIGEST a cualquier etiqueta y tiene todas las huellas (si miente también en
+ * eso, contesta FAKE_ANSWERED_DIGEST); tras el build,
+ * FAKE_BUILD_DIGEST va a `--metadata-file` y FAKE_LOCAL_DIGEST a los RepoDigests.
+ */
 const FAKE_DOCKER = `#!/usr/bin/env bash
 args=("$@")
 # compose: se quitan los --env-file para decidir el subcomando y se apuntan aparte
@@ -90,6 +97,7 @@ case "$1" in
   pull) exit "\${FAKE_PULL_RC:-0}" ;;
   image)
     [ "$2" = rm ] && exit 0
+    case "$fmt" in *RepoDigests*) echo "\${last%:*}@\${FAKE_LOCAL_DIGEST:-}"; exit 0 ;; esac
     for i in \${FAKE_LOCAL_IMAGES:-}; do
       if [ "\${i%%=*}" = "$last" ]; then [ -n "$fmt" ] && echo "\${i#*=}"; exit 0; fi
     done
@@ -117,7 +125,7 @@ case "$1" in
       echo "ERROR: $last: not found" >&2; exit 1
     fi
     case "$fmt" in
-      *Digest*) echo "$FAKE_DIGEST" ;;
+      *Digest*) case "$last" in *@sha256:*) echo "\${FAKE_ANSWERED_DIGEST:-\${last#*@}}" ;; *) echo "$FAKE_DIGEST" ;; esac ;;
       *json*) [ -n "\${FAKE_JSON_RC:-}" ] && exit "$FAKE_JSON_RC"; echo "\${FAKE_IMAGE_JSON:-}" ;;
     esac
     exit 0 ;;
@@ -125,10 +133,18 @@ esac
 exit 0
 `;
 
-/** `ssh` falso: apunta argumentos y script (stdin); sale con FAKE_SSH_RC. */
+/**
+ * `ssh` falso: apunta argumentos y script (stdin); sale con FAKE_SSH_RC. La lectura
+ * del historial entero no se apunta: contesta con FAKE_HISTORY y sale con
+ * FAKE_HISTORY_RC.
+ */
 const FAKE_SSH = `#!/usr/bin/env bash
+script="$(cat)"
+case "$script" in
+  *"release_main historial "*" 100000 "*) echo "\${FAKE_HISTORY:-}"; exit "\${FAKE_HISTORY_RC:-0}" ;;
+esac
 echo "$*" >> "$FAKE_LOG.ssh"
-cat >> "$FAKE_LOG.ssh.stdin"
+printf '%s\\n' "$script" >> "$FAKE_LOG.ssh.stdin"
 exit "\${FAKE_SSH_RC:-0}"
 `;
 
@@ -563,8 +579,9 @@ describe('aviso de reinstalar la skill hebra', () => {
 			encoding: 'utf8',
 			env: baseEnv({
 				DOCKER_PLATFORM: 'linux/arm64',
-				FAKE_DIGEST: DIGEST_A,
+				FAKE_DIGEST: FOREIGN_DIGEST,
 				FAKE_BUILD_DIGEST: DIGEST_A,
+				FAKE_LOCAL_DIGEST: DIGEST_A,
 				FAKE_IMAGE_JSON: ARM64_JSON
 			})
 		});
@@ -586,8 +603,9 @@ describe('publicar.sh de punta a punta (docker, ssh, npm y node falsos)', () => 
 			encoding: 'utf8',
 			env: baseEnv({
 				DOCKER_PLATFORM: 'linux/arm64',
-				FAKE_DIGEST: DIGEST_A,
+				FAKE_DIGEST: FOREIGN_DIGEST,
 				FAKE_BUILD_DIGEST: DIGEST_A,
+				FAKE_LOCAL_DIGEST: DIGEST_A,
 				FAKE_IMAGE_JSON: ARM64_JSON,
 				...env
 			})
@@ -595,6 +613,10 @@ describe('publicar.sh de punta a punta (docker, ssh, npm y node falsos)', () => 
 		return { code: r.status ?? -1, stdout: r.stdout, stderr: r.stderr };
 	};
 	const missing = () => ({ FAKE_MISSING: `${REG}:${head}` });
+	/** El historial del server cuando `ref` ya corrió con el HEAD. */
+	const deployed = (ref: string) => ({
+		FAKE_HISTORY: ['2026-12-01T10:00:00Z', 'mcp', 'desplegar', head, ref, '-', '-'].join('\t')
+	});
 	const built = () => dockerCalls().some((c) => c.startsWith('buildx build'));
 
 	beforeEach(() => {
@@ -632,13 +654,56 @@ describe('publicar.sh de punta a punta (docker, ssh, npm y node falsos)', () => 
 		expect(sentScript()).toContain("RELEASE_LOG_DIR=''");
 	});
 
-	it('si la imagen ya está en el registro, no hay gate ni build', () => {
-		const r = deploy([]);
+	it('si el commit ya corrió en el server, no hay gate ni build: va esa huella, diga lo que diga la etiqueta', () => {
+		const r = deploy([], deployed(REF_B));
 		expect(r.code, r.stderr).toBe(0);
 		expect(r.stdout).toContain('se REUTILIZA');
 		expect(lines(`${fakeLog}.gate`)).toEqual([]);
 		expect(built()).toBe(false);
+		expect(sentScript()).toContain(`release_main apply /srv/hebra-mcp/deploy mcp ${VAR} ${REF_B}`);
+		expect(sentScript()).not.toContain(FOREIGN_DIGEST);
+	});
+
+	it('el registro contesta otra huella al preguntarle por la conocida: se despliega la conocida', () => {
+		const r = deploy([], { ...deployed(REF_B), FAKE_ANSWERED_DIGEST: FOREIGN_DIGEST });
+		expect(r.code, r.stderr).toBe(0);
+		expect(sentScript()).toContain(`mcp ${VAR} ${REF_B} ${head} desplegar`);
+		expect(sentScript()).not.toContain(FOREIGN_DIGEST);
+	});
+
+	it('la etiqueta existe con una huella que nadie conoce: construye, y la ajena no llega al server', () => {
+		const r = deploy([]);
+		expect(r.code, r.stderr).toBe(0);
+		expect(built()).toBe(true);
+		expect(lines(`${fakeLog}.gate`)).toHaveLength(1);
 		expect(sentScript()).toContain(`release_main apply /srv/hebra-mcp/deploy mcp ${VAR} ${REF_A}`);
+		expect(sentScript()).not.toContain(FOREIGN_DIGEST);
+	});
+
+	it('construida aquí y sin llegar a desplegarse: el siguiente intento lleva la huella apuntada, sin gate ni build', () => {
+		expect(deploy([], { FAKE_SSH_RC: '1' }).code).not.toBe(0);
+		const r = deploy([]);
+		expect(r.code, r.stderr).toBe(0);
+		expect(r.stdout).toContain('se REUTILIZA');
+		expect(lines(`${fakeLog}.gate`)).toHaveLength(1);
+		expect(sentScript()).not.toContain(FOREIGN_DIGEST);
+	});
+
+	it('la subida devuelve otra huella: sale con error, no la apunta y no toca el server', () => {
+		const r = deploy([], { FAKE_BUILD_DIGEST: FOREIGN_DIGEST });
+		expect(r.code).not.toBe(0);
+		expect(r.stderr).toContain('el registro contesta con otra imagen');
+		expect(ssh()).toEqual([]);
+		expect(existsSync(join(work, '.git', 'imagenes-construidas.tsv'))).toBe(false);
+	});
+
+	it('sin poder leer el historial, o sin huella-imagen.sh, para antes del gate', () => {
+		const cases: Record<string, string>[] = [{ FAKE_HISTORY_RC: '255' }, { HUELLA_IMAGEN: '/no/existe.sh' }];
+		for (const env of cases) {
+			expect(deploy([], env).code, JSON.stringify(env)).not.toBe(0);
+		}
+		expect(lines(`${fakeLog}.gate`)).toEqual([]);
+		expect(ssh()).toEqual([]);
 	});
 
 	it('la build lleva el secreto del registro npm y su valor no sale en la salida', () => {
@@ -698,13 +763,16 @@ describe('publicar.sh de punta a punta (docker, ssh, npm y node falsos)', () => 
 	});
 
 	it('si no se puede comprobar la plataforma de la imagen del registro, para sin desplegar', () => {
-		const r = deploy([], { FAKE_JSON_RC: '1' });
+		const r = deploy([], { ...deployed(REF_B), FAKE_JSON_RC: '1' });
 		expect(r.code).not.toBe(0);
 		expect(ssh()).toEqual([]);
 	});
 
 	it('la imagen del registro para otra arquitectura no se reutiliza ni se pisa: para', () => {
-		const r = deploy([], { FAKE_IMAGE_JSON: '{"architecture":"amd64","os":"linux"}' });
+		const r = deploy([], {
+			...deployed(REF_B),
+			FAKE_IMAGE_JSON: '{"architecture":"amd64","os":"linux"}'
+		});
 		expect(r.code).not.toBe(0);
 		expect(built()).toBe(false);
 		expect(ssh()).toEqual([]);
@@ -755,22 +823,22 @@ describe('publicar.sh de punta a punta (docker, ssh, npm y node falsos)', () => 
 		expect(built()).toBe(false);
 	});
 
-	it('--version <sha> despliega la huella que el registro tiene para ese commit, sin gate ni build', () => {
+	it('--version <sha> despliega la huella que corrió con ese commit, no la de la etiqueta, sin gate ni build', () => {
 		commitComposeOnlyInHead();
-		const r = deploy(['--version', head]);
+		const r = deploy(['--version', head], deployed(REF_B));
 		expect(r.code, r.stderr).toBe(0);
 		expect(sentScript()).toContain(
-			`release_main apply /srv/hebra-mcp/deploy mcp ${VAR} ${REF_A} ${head} version`
+			`release_main apply /srv/hebra-mcp/deploy mcp ${VAR} ${REF_B} ${head} version`
 		);
 		expect(sentScript()).not.toContain('SOLO-EN-HEAD');
 		expect(lines(`${fakeLog}.gate`)).toEqual([]);
 		expect(built()).toBe(false);
 	});
 
-	it('--version de un commit que no está en el registro falla y NO construye', () => {
-		const r = deploy(['--version', head], missing());
+	it('--version de un commit sin huella conocida falla y NO construye, aunque la etiqueta exista', () => {
+		const r = deploy(['--version', head]);
 		expect(r.code).not.toBe(0);
-		expect(r.stderr).toContain('no está en el registro');
+		expect(r.stderr).toContain(`no consta la huella de ${REG}:${head}`);
 		expect(built()).toBe(false);
 		expect(ssh()).toEqual([]);
 	});
@@ -802,6 +870,8 @@ describe('publicar.sh de punta a punta (docker, ssh, npm y node falsos)', () => 
 		rmSync(join(work, 'dist'), { recursive: true });
 		rmSync(`${fakeLog}.node`);
 		writeFileSync(fakeLog, '');
+		// Sin el apunte de la primera, que haría reutilizar su imagen.
+		rmSync(join(work, '.git', 'imagenes-construidas.tsv'));
 		const r = deploy([], { ...missing(), FAKE_NO_DIST: '1' });
 		expect(r.code).not.toBe(0);
 		expect(r.stderr).toContain('dist/cli.mjs');
@@ -829,9 +899,9 @@ describe('publicar.sh de punta a punta (docker, ssh, npm y node falsos)', () => 
 		expect(built()).toBe(false);
 	});
 
-	it('si la imagen ya está en el registro no exige submódulos ni Node (vale desde Fedora)', () => {
+	it('si la imagen ya corrió en el server no exige submódulos ni Node (vale desde Fedora)', () => {
 		sh(LOCAL_LIB, 'git submodule deinit -q -f vendor/hebra', {}, work);
-		const r = deploy([]);
+		const r = deploy([], deployed(REF_B));
 		expect(r.code, r.stderr).toBe(0);
 		expect(built()).toBe(false);
 	});

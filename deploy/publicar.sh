@@ -6,13 +6,14 @@
 #
 #   ./deploy/publicar.sh                 despliega el HEAD
 #   ./deploy/publicar.sh --anterior      vuelve a la imagen anterior
-#   ./deploy/publicar.sh --version <sha> despliega la imagen de ese commit
+#   ./deploy/publicar.sh --version <sha> despliega la imagen de ese commit, si su huella es conocida
 #   ./deploy/publicar.sh --historial     historial de despliegues del server
 #
 # Deploy normal del HEAD (árbol limpio y HEAD dentro de origin/main):
-#   - si `git.dualhand.com/fodaveg/hebra-mcp:<sha completo>` ya está en el
-#     registro para la arquitectura del server, se despliega esa imagen tal cual
-#     (sin gate ni build; vale desde Fedora, sin Node ni submódulos);
+#   - si se conoce la huella de la imagen de ese commit (ya corrió en el server o
+#     la construyó esta máquina) y sigue en el registro para la arquitectura del
+#     server, se despliega esa imagen tal cual (sin gate ni build; vale desde
+#     Fedora, sin Node ni submódulos). La etiqueta del registro no decide nada;
 #   - si no: submódulos en los commits FIJADOS, gate (`npm run check`:
 #     typecheck, no-hebra-code, tests y bundle), `npm run build` para dejar
 #     `dist/`, `docker buildx build --push` para la arquitectura del server y
@@ -112,7 +113,7 @@ deploy_build_steps() {
   echo "    3/3 npm run build y comprobar dist/cli.mjs (la imagen copia dist/ tal cual)"
 }
 
-# Solo corre si hay que construir la imagen (no está en el registro). Se llama
+# Solo corre si hay que construir la imagen (no se conoce su huella). Se llama
 # como `deploy_prepare_build || return 1`, y ahí bash NO aplica `set -e`: cada
 # paso lleva su `|| return 1`.
 deploy_prepare_build() {
